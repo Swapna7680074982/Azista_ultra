@@ -8,6 +8,7 @@ class FocusedBrandsDialog extends StatefulWidget {
   final String outletName;
   final int? outletId;
   final bool isAlreadyCheckedIn;
+  final bool showContinueButton;
 
   const FocusedBrandsDialog({
     super.key,
@@ -15,6 +16,7 @@ class FocusedBrandsDialog extends StatefulWidget {
     this.outletName = "",
     this.outletId,
     this.isAlreadyCheckedIn = false,
+    this.showContinueButton = false,
   });
 
   static Future<void> show(
@@ -23,6 +25,7 @@ class FocusedBrandsDialog extends StatefulWidget {
     String outletName = "",
     int? outletId,
     bool isAlreadyCheckedIn = false,
+    bool showContinueButton = false,
   }) {
     return showDialog(
       context: context,
@@ -32,6 +35,7 @@ class FocusedBrandsDialog extends StatefulWidget {
         outletName: outletName,
         outletId: outletId,
         isAlreadyCheckedIn: isAlreadyCheckedIn,
+        showContinueButton: showContinueButton,
       ),
     );
   }
@@ -294,7 +298,60 @@ class _FocusedBrandsDialogState extends State<FocusedBrandsDialog> {
                               },
                             ),
                 ),
-                const SizedBox(height: 8),
+                if (widget.showContinueButton) ...[
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border(top: BorderSide(color: Colors.grey.shade200, width: 1)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.04),
+                          blurRadius: 6,
+                          offset: const Offset(0, -2),
+                        ),
+                      ],
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 46,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF15803D),
+                          foregroundColor: Colors.white,
+                          elevation: 2,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          if (widget.onProceed != null) {
+                            widget.onProceed!();
+                          }
+                        },
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              "CONTINUE",
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.8,
+                                color: Colors.white,
+                              ),
+                            ),
+                            SizedBox(width: 8),
+                            Icon(Icons.arrow_forward_rounded, size: 18, color: Colors.white),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  const SizedBox(height: 8),
+                ],
               ],
             );
           },

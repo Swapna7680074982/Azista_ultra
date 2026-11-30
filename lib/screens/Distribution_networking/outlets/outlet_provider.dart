@@ -289,8 +289,14 @@ class Outlet {
     final int totalPob = int.tryParse((json['total_pobs'] ?? outletData['total_pobs'] ?? '').toString()) ?? 0;
     final double saleVal = double.tryParse((json['sale_value'] ?? outletData['sale_value'] ?? '').toString()) ?? 0.0;
 
-    final rawFocused = outletData['outlet_focused'] ?? json['outlet_focused'];
-    final bool isFocusedOutlet = rawFocused != null && rawFocused.toString().trim().toUpperCase() == 'YES';
+    final rawFocused = outletData['outlet_focused'] ?? json['outlet_focused'] ?? outletData['is_focused'] ?? json['is_focused'];
+    final bool isFocusedOutlet = rawFocused != null && (
+        rawFocused.toString().trim().toUpperCase() == 'YES' ||
+        rawFocused.toString().trim() == '1' ||
+        rawFocused == 1 ||
+        rawFocused == true ||
+        rawFocused.toString().trim().toLowerCase() == 'true'
+    );
 
     return Outlet(
       id: (outletData['outlet_id'] ?? outletData['id'] ?? json['outlet_id'] ?? json['id'] ?? '').toString(),

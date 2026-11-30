@@ -362,13 +362,27 @@ class _OutletsScreenState extends State<OutletsScreen> {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text("Location verified! Outlet unblocked.")),
                   );
-                  await Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => PosBaseScreen(outlet: outlet),
-                    ),
-                  );
-                  _loadCheckInStatus();
+                  Future<void> openOutlet() async {
+                    await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => PosBaseScreen(outlet: outlet),
+                      ),
+                    );
+                    _loadCheckInStatus();
+                  }
+
+                  if (outlet.isFocused) {
+                    FocusedBrandsDialog.show(
+                      context,
+                      outletId: int.tryParse(outlet.id),
+                      outletName: outlet.name,
+                      showContinueButton: true,
+                      onProceed: openOutlet,
+                    );
+                  } else {
+                    await openOutlet();
+                  }
                 } else {
                   final distMsg = newDist != null
                       ? (newDist < 1000 ? "${newDist.toStringAsFixed(0)} m" : "${(newDist / 1000).toStringAsFixed(1)} km")
@@ -536,6 +550,22 @@ class _OutletsScreenState extends State<OutletsScreen> {
                             context,
                             outletId: int.tryParse(outlet.id),
                             outletName: outlet.name,
+                            showContinueButton: !isCheckedIn,
+                            onProceed: !isCheckedIn
+                                ? () async {
+                                    await Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (_) => PosBaseScreen(outlet: outlet),
+                                      ),
+                                    );
+                                    await _loadCheckInStatus();
+                                    if (mounted) {
+                                      setState(() {});
+                                      context.read<OutletProvider>().fetchOutlets(widget.routeId);
+                                    }
+                                  }
+                                : null,
                           );
                         },
                         child: Container(
@@ -786,17 +816,33 @@ class _OutletsScreenState extends State<OutletsScreen> {
           _showBlockedOutletDialog(outlet, distance);
           return;
         }
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => PosBaseScreen(outlet: outlet),
-          ),
-        );
-        await _loadCheckInStatus();
-        if (mounted) {
-          setState(() {});
-          context.read<OutletProvider>().fetchOutlets(widget.routeId);
+
+        Future<void> openOutletScreen() async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => PosBaseScreen(outlet: outlet),
+            ),
+          );
+          await _loadCheckInStatus();
+          if (mounted) {
+            setState(() {});
+            context.read<OutletProvider>().fetchOutlets(widget.routeId);
+          }
         }
+
+        if (!isCheckedIn && outlet.isFocused) {
+          FocusedBrandsDialog.show(
+            context,
+            outletId: int.tryParse(outlet.id),
+            outletName: outlet.name,
+            showContinueButton: true,
+            onProceed: openOutletScreen,
+          );
+          return;
+        }
+
+        await openOutletScreen();
       },
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
