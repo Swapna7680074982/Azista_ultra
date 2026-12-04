@@ -8,6 +8,8 @@ import 'package:azista_ultra/screens/Homes/support.dart';
 import 'package:azista_ultra/screens/login/login_screen.dart';
 import 'package:azista_ultra/screens/geo_requests/my_geo_requests_screen.dart';
 import 'package:azista_ultra/screens/geo_requests/outlet_geo_requests_screen.dart';
+import 'package:azista_ultra/screens/focused_requests/my_focused_requests_screen.dart';
+import 'package:azista_ultra/screens/focused_requests/focused_brand_requests_screen.dart';
 import 'package:azista_ultra/screens/attendance/TeamAttendanceScreen.dart';
 import 'package:azista_ultra/screens/team_progress/my_team_progress_screen.dart';
 import 'package:azista_ultra/screens/profile_screen.dart';
@@ -77,6 +79,15 @@ class ProfileDrawer extends StatelessWidget {
 
           Consumer<AppStateProvider>(
             builder: (context, appState, _) {
+              if (!appState.isManager) {
+                return menuItem(context, "My Focused Requests");
+              }
+              return const SizedBox.shrink();
+            },
+          ),
+
+          Consumer<AppStateProvider>(
+            builder: (context, appState, _) {
               if (appState.userRole == 'AM' || appState.userRole == 'RM' || appState.userRole == 'ASM' || appState.userRole == 'RSM') {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -86,6 +97,7 @@ class ProfileDrawer extends StatelessWidget {
                     menuItem(context, "My Team Progress"),
                     menuItem(context, "Team Attendance"),
                     menuItem(context, "Outlet Geo Requests"),
+                    menuItem(context, "Focused Brand Requests"),
                   ],
                 );
               }
@@ -221,6 +233,14 @@ class ProfileDrawer extends StatelessWidget {
                 context,
                 MaterialPageRoute(builder: (_) => const MyGeoRequestsScreen()),
               );
+              break;
+
+            case "My Focused Requests":
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const MyFocusedRequestsScreen()),
+              );
+              break;
             case "My Team Progress":
               if (!appState.isOnline) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -257,6 +277,19 @@ class ProfileDrawer extends StatelessWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const OutletGeoRequestsScreen()),
+              );
+              break;
+
+            case "Focused Brand Requests":
+              if (!appState.isOnline) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text("Please turn on attendance first.")),
+                );
+                return;
+              }
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const FocusedBrandRequestsScreen()),
               );
               break;
 

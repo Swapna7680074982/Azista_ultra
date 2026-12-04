@@ -9,6 +9,7 @@ import '../../utilities/date_formatter.dart';
 import '../Homes/HomeProvider.dart';
 import '../attendance/TeamAttendanceScreen.dart';
 import '../geo_requests/outlet_geo_requests_screen.dart';
+import '../focused_requests/focused_brand_requests_screen.dart';
 import '../team_progress/my_team_progress_screen.dart';
 
 class AmDashboardScreen extends StatefulWidget {
@@ -247,6 +248,17 @@ class _AmDashboardScreenState extends State<AmDashboardScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(builder: (_) => const OutletGeoRequestsScreen()),
+                    );
+                  },
+                ),
+                _buildMenuItem(
+                  iconPath: Icons.stars_rounded,
+                  label: "Focused Brand Requests",
+                  enabled: appState.isOnline,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const FocusedBrandRequestsScreen()),
                     );
                   },
                 ),

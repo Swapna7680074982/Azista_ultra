@@ -18,6 +18,7 @@ import '../../permissions/SessionManager.dart';
 import '../../utilities/date_formatter.dart';
 import '../attendance/TeamAttendanceScreen.dart';
 import '../geo_requests/outlet_geo_requests_screen.dart';
+import '../focused_requests/focused_brand_requests_screen.dart';
 import '../team_progress/my_team_progress_screen.dart';
 import '../../utilities/role_helper.dart';
 
@@ -1115,22 +1116,48 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: ActionBox(
-                  Icons.edit_location_alt_outlined,
-                  "OUTLET GEO REQUESTS",
-                  enabled: appState.isOnline,
-                  onTap: () {
-                    if (!appState.isOnline) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text("Please turn on attendance first.")),
-                      );
-                      return;
-                    }
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(builder: (_) => const OutletGeoRequestsScreen()),
-                    );
-                  },
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: ActionBox(
+                        Icons.edit_location_alt_outlined,
+                        "OUTLET GEO\nREQUESTS",
+                        enabled: appState.isOnline,
+                        onTap: () {
+                          if (!appState.isOnline) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text("Please turn on attendance first.")),
+                            );
+                            return;
+                          }
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const OutletGeoRequestsScreen()),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: ActionBox(
+                        Icons.stars_rounded,
+                        "FOCUSED BRAND\nREQUESTS",
+                        enabled: appState.isOnline,
+                        onTap: () {
+                          if (!appState.isOnline) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text("Please turn on attendance first.")),
+                            );
+                            return;
+                          }
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const FocusedBrandRequestsScreen()),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

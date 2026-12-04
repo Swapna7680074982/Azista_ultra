@@ -13,6 +13,7 @@ import 'PosBaseScreen.dart';
 import 'outlet_provider.dart';
 import 'outlet_visit_history_sheet.dart';
 import 'focused_brands_dialog.dart';
+import 'add_focused_brands_screen.dart';
 import '../../../utilities/date_formatter.dart';
 import '../../../services/api_services.dart';
 import '../../../utilities/common_widgets.dart';
@@ -1075,6 +1076,41 @@ class _OutletsScreenState extends State<OutletsScreen> {
                   builder: (_) => const MyGeoRequestsScreen(),
                 ),
               );
+            },
+          ),
+          IconButton(
+            tooltip: "Add Focused Brands",
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.stars_rounded, color: Colors.amber),
+                Positioned(
+                  right: -4,
+                  bottom: -3,
+                  child: Container(
+                    padding: const EdgeInsets.all(1),
+                    decoration: const BoxDecoration(
+                      color: Color(0xFF15803D),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.add, size: 10, color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+            onPressed: () async {
+              final result = await Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => AddFocusedBrandsScreen(
+                    initialRouteId: widget.routeId,
+                    initialRouteName: widget.routeName,
+                  ),
+                ),
+              );
+              if (result == true && mounted) {
+                provider.fetchOutlets(widget.routeId);
+              }
             },
           ),
           IconButton(

@@ -2503,6 +2503,129 @@ class ApiServices {
     }
   }
 
+  static Future<Map<String, dynamic>?> _postFocusedJson({
+    required String url,
+    required Map<String, dynamic> body,
+    required String logTag,
+  }) async {
+    try {
+      final token = await SessionManager.getToken();
+      if (token == null) {
+        AppLogger.warning("No token found for $logTag");
+        return null;
+      }
+
+      AppLogger.info("$logTag API called: $url");
+      AppLogger.info("Payload: ${jsonEncode(body)}");
+
+      final response = await _dio.post(
+        url,
+        data: body,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: {
+            "Authorization": "Bearer $token",
+            "Content-Type": "application/json",
+          },
+          validateStatus: (status) => status != null && status < 600,
+        ),
+      );
+
+      final parsed = _safeParseJson(response.data);
+      AppLogger.info("$logTag response: ${response.statusCode} - $parsed");
+
+      if (parsed is Map) {
+        return Map<String, dynamic>.from(parsed);
+      }
+      return {
+        "status": false,
+        "status_code": response.statusCode ?? 500,
+        "message": "Unexpected server response (${response.statusCode})",
+      };
+    } catch (e) {
+      AppLogger.error("$logTag error", e);
+      return {
+        "status": false,
+        "status_code": 500,
+        "message": "Network error: $e",
+      };
+    }
+  }
+
+  /// Focused Outlets History (API #1)
+  static Future<Map<String, dynamic>?> getFocusedOutletsHistory({
+    String? search,
+    String scope = "all",
+    int page = 1,
+    int limit = 50,
+    bool includeAssignments = true,
+  }) {
+    final body = <String, dynamic>{
+      if (search != null && search.trim().isNotEmpty) "search": search.trim(),
+      "scope": scope,
+      "page": page,
+      "limit": limit,
+      "include_assignments": includeAssignments,
+    };
+    return _postFocusedJson(
+      url: AppUrls.focusedRequests,
+      body: body,
+      logTag: "Focused Outlets History",
+    );
+  }
+
+  /// Focused Products Requests (API #2: pass type: "mine" for SO, omit for AM/RM)
+  static Future<Map<String, dynamic>?> getFocusedRequests({
+    String? type,
+    String? status,
+    int page = 1,
+    int limit = 50,
+  }) {
+    final body = <String, dynamic>{
+      if (type != null && type.trim().isNotEmpty) "type": type.trim(),
+      if (status != null && status.trim().isNotEmpty && status.toLowerCase() != "all")
+        "status": status.trim().toLowerCase(),
+      "page": page,
+      "limit": limit,
+    };
+    return _postFocusedJson(
+      url: AppUrls.focusedRequests,
+      body: body,
+      logTag: "Focused Products Requests",
+    );
+  }
+
+  /// Focused Products Request Review (API #3: approve, reject, or cancel)
+  static Future<Map<String, dynamic>?> reviewFocusedRequest({
+    required int requestId,
+    required String action,
+    String remarks = "",
+    List<Map<String, dynamic>>? items,
+  }) {
+    final body = <String, dynamic>{
+      "request_id": requestId,
+      "action": action,
+      "remarks": remarks,
+      if (items != null && items.isNotEmpty) "items": items,
+    };
+    return _postFocusedJson(
+      url: AppUrls.focusedRequestReview,
+      body: body,
+      logTag: "Focused Request Review",
+    );
+  }
+
+  /// Multiple Focused Products Submit (API #4)
+  static Future<Map<String, dynamic>?> submitFocusedProducts({
+    required List<Map<String, dynamic>> items,
+  }) {
+    return _postFocusedJson(
+      url: AppUrls.focusedSubmit,
+      body: {"items": items},
+      logTag: "Focused Products Submit",
+    );
+  }
+
   static Future<Map<String, dynamic>?> getTeamMembersSummary({
     required int month,
     required int year,
