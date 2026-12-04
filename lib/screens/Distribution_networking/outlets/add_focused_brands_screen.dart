@@ -440,6 +440,9 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
           routeId: widget.initialRouteId,
           routeName: widget.initialRouteName ?? '',
           assignments: items,
+          isResubmit: widget.resubmitRequestId != null ||
+              (widget.initialRequestItems?.isNotEmpty ?? false),
+          resubmitRequestId: widget.resubmitRequestId,
           onEditOutlet: (outlet) async {
             Navigator.pop(context, false);
             await _openAssignProductsForOutlet(outlet);
@@ -2026,12 +2029,16 @@ class _FocusedBrandsPreviewScreen extends StatefulWidget {
   final int? routeId;
   final String routeName;
   final List<_OutletAssignedData> assignments;
+  final bool isResubmit;
+  final int? resubmitRequestId;
   final Future<void> Function(Outlet outlet) onEditOutlet;
 
   const _FocusedBrandsPreviewScreen({
     required this.routeId,
     required this.routeName,
     required this.assignments,
+    this.isResubmit = false,
+    this.resubmitRequestId,
     required this.onEditOutlet,
   });
 
@@ -2093,7 +2100,11 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
     setState(() => _isSubmitting = true);
     LoadingDialog.show(context, message: "Submitting focused brands...");
 
-    final response = await ApiServices.submitFocusedProducts(items: flatItems);
+    final response = await ApiServices.submitFocusedProducts(
+      items: flatItems,
+      isResubmit: widget.isResubmit,
+      resubmitRequestId: widget.resubmitRequestId,
+    );
 
     if (!mounted) return;
     LoadingDialog.hide(context);

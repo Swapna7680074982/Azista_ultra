@@ -2618,10 +2618,17 @@ class ApiServices {
   /// Multiple Focused Products Submit (API #4)
   static Future<Map<String, dynamic>?> submitFocusedProducts({
     required List<Map<String, dynamic>> items,
+    bool isResubmit = false,
+    int? resubmitRequestId,
   }) {
+    final body = <String, dynamic>{
+      "items": items,
+      if (isResubmit) "status": "resubmitted",
+      if (resubmitRequestId != null) "resubmit_request_id": resubmitRequestId,
+    };
     return _postFocusedJson(
       url: AppUrls.focusedSubmit,
-      body: {"items": items},
+      body: body,
       logTag: "Focused Products Submit",
     );
   }
