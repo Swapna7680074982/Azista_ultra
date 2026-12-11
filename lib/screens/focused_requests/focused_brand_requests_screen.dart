@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:provider/provider.dart';
 
 import '../../constants/app_colors.dart';
+import '../../permissions/AppStateProvider.dart';
 import '../../permissions/SessionManager.dart';
 import '../../services/api_services.dart';
 import '../../utilities/common_widgets.dart';
@@ -28,6 +30,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
   bool _isLoading = false;
   List<Map<String, dynamic>> _requests = [];
   String _searchQuery = "";
+  String? _selectedOutletId;
   String? _resolvedType;
   String _currentUserName = "";
   String _currentUserRole = "";
@@ -122,6 +125,8 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
       setState(() {
         _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(list);
       });
+
+      _enrichHistoryEdits(list);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -134,9 +139,19 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
   }
 
   List<Map<String, dynamic>> get _filteredRequests {
-    if (_searchQuery.trim().isEmpty) return _requests;
+    final outlets = FocusedEditNotificationStore.extractUniqueOutlets(_requests);
+    final activeOutletId =
+        _selectedOutletId != null && outlets.any((o) => o['id'] == _selectedOutletId)
+            ? _selectedOutletId
+            : null;
     final q = _searchQuery.trim().toLowerCase();
     return _requests.where((r) {
+      if (activeOutletId != null &&
+          !FocusedEditNotificationStore.requestHasOutlet(r, activeOutletId)) {
+        return false;
+      }
+
+      if (q.isEmpty) return true;
       final reqId = (r["request_id"] ?? "").toString().toLowerCase();
       final reqBy = (r["requested_by"] is Map ? r["requested_by"]["name"] ?? "" : "")
           .toString()
@@ -172,6 +187,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
         builder: (_) => AddFocusedBrandsScreen(
           initialRequestItems: items,
           managerEditRequestId: requestId,
+          managerEditRequestStatus: (req["status"] ?? "").toString().toLowerCase(),
           targetFseUserId: fseUserId,
           targetFseName: fseName,
           editorName: _currentUserName,
@@ -181,9 +197,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     );
 
     if (saved == true && mounted) {
-      setState(() {
-        _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(_requests);
-      });
+      _fetchRequests();
     }
   }
 
@@ -238,9 +252,27 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     }
   }
 
+  Future<void> _enrichHistoryEdits(List<Map<String, dynamic>> currentList) async {
+    final updates = await FocusedEditNotificationStore.fetchHistoryEditsForRequests(
+      currentList,
+    );
+    if (updates.isEmpty || !mounted) return;
+    setState(() {
+      _requests = _requests.map((r) {
+        final reqId = int.tryParse(r['request_id']?.toString() ?? '') ?? 0;
+        final patch = updates[reqId];
+        if (patch == null) return r;
+        return {...r, ...patch};
+      }).toList();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredRequests;
+    final availableOutlets = FocusedEditNotificationStore.extractUniqueOutlets(_requests);
+    final providerRole = (context.watch<AppStateProvider>().userRole ?? '').trim();
+    final effectiveRole = providerRole.isNotEmpty ? providerRole : _currentUserRole;
 
     return Scaffold(
       appBar: WavyAppBar(
@@ -258,8 +290,13 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
         bottom: true,
         child: Column(
           children: [
-            FocusedHierarchyStrip(currentRole: _currentUserRole),
+            FocusedHierarchyStrip(currentRole: effectiveRole),
             _buildFilterTabs(),
+            FocusedOutletFilterDropdown(
+              outlets: availableOutlets,
+              selectedOutletId: _selectedOutletId,
+              onChanged: (val) => setState(() => _selectedOutletId = val),
+            ),
             _buildSearchBar(),
             Expanded(
               child: _isLoading
@@ -281,7 +318,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
                               itemCount: filtered.length,
                               itemBuilder: (context, index) =>
-                                  _buildManagerRequestCard(filtered[index]),
+                                  _buildManagerRequestCard(filtered[index], effectiveRole),
                             ),
                     ),
             ),
@@ -367,7 +404,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     );
   }
 
-  Widget _buildManagerRequestCard(Map<String, dynamic> req) {
+  Widget _buildManagerRequestCard(Map<String, dynamic> req, String effectiveRole) {
     final requestId = int.tryParse(req["request_id"]?.toString() ?? "") ?? 0;
     final status = (req["status"] ?? "pending").toString();
     final createdAt = (req["created_at"] ?? "").toString();
@@ -385,8 +422,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     final statusColor = focusedStatusColor(status);
     final statusBg = focusedStatusBgColor(status);
     final isPending = status.toLowerCase() == "pending";
-    final isApproved = status.toLowerCase() == "approved";
-    final canEditHierarchy = RoleHelper.canEditFocusedBrands(_currentUserRole);
+    final canEditHierarchy = RoleHelper.canEditFocusedBrands(effectiveRole);
     final editInfo = FocusedEditNotificationStore.extractEditInfo(req);
 
     return Card(
@@ -401,10 +437,39 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  "Request $requestId  •  ${items.length} Item(s)",
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Text(
+                    "Request $requestId  •  ${items.length} Item(s)",
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
                 ),
+                if (requestId > 0)
+                  InkWell(
+                    onTap: () => showFocusedRequestHistorySheet(
+                      context,
+                      requestId: requestId,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.history, size: 15, color: Colors.indigo.shade700),
+                          const SizedBox(width: 3),
+                          Text(
+                            "History",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.indigo.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -462,7 +527,16 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
               ),
             const Divider(height: 16),
             FocusedRequestOutletGroups(items: items),
-            if (editInfo != null) FocusedEditedByBanner(info: editInfo),
+            if (editInfo != null)
+              FocusedEditedByBanner(
+                info: editInfo,
+                onTap: requestId > 0
+                    ? () => showFocusedRequestHistorySheet(
+                          context,
+                          requestId: requestId,
+                        )
+                    : null,
+              ),
             if (isPending && requestId > 0 && canEditHierarchy) ...[
               const SizedBox(height: 8),
               Row(
@@ -518,25 +592,6 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                     ),
                   ),
                 ],
-              ),
-            ] else if (isApproved && requestId > 0 && canEditHierarchy) ...[
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFF3949AB),
-                    side: const BorderSide(color: Color(0xFF3949AB)),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  onPressed: () => _openFullEditForRequest(req),
-                  icon: const Icon(Icons.edit_outlined, size: 17),
-                  label: const Text(
-                    "EDIT FOCUSED DATA",
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
-                  ),
-                ),
               ),
             ],
           ],

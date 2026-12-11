@@ -4,7 +4,6 @@ class RoleHelper {
     'FSE / SO',
     'ASM',
     'RSM',
-    'HOD / ADMIN',
   ];
 
   /// Hierarchy rank (1: FSE/SO, 2: ASM, 3: RSM, 4: HOD/ADMIN).

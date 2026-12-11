@@ -371,9 +371,186 @@ class FocusedEditNotificationStore {
       changedItemCount: changedCount > 0 ? changedCount : 1,
     );
   }
+
+  /// Queries `focused_history` for reviewed/modified requests so SO & Managers see exact editor name/role.
+  static Future<Map<int, Map<String, dynamic>>> fetchHistoryEditsForRequests(
+    List<Map<String, dynamic>> requests,
+  ) async {
+    final candidates = requests.where((r) {
+      final reqId = int.tryParse(r['request_id']?.toString() ?? '') ?? 0;
+      if (reqId <= 0) return false;
+      final hasRole = (r['edited_by_role'] ?? '').toString().trim().isNotEmpty;
+      if (hasRole) return false;
+      final revBy = (r['reviewed_by'] ?? '').toString().trim();
+      return (revBy.isNotEmpty && revBy != 'null') || countChangedItems(r) > 0;
+    }).take(10).toList();
+
+    if (candidates.isEmpty) return {};
+
+    final futures = candidates.map((r) async {
+      final reqId = int.tryParse(r['request_id']?.toString() ?? '') ?? 0;
+      final histRes = await ApiServices.getFocusedRequestHistory(requestId: reqId);
+      if (histRes == null || histRes['data'] is! Map) return null;
+      return {'reqId': reqId, 'data': histRes['data'] as Map};
+    });
+
+    final results = await Future.wait(futures);
+    final Map<int, Map<String, dynamic>> updates = {};
+
+    for (final entry in results) {
+      if (entry == null) continue;
+      final reqId = entry['reqId'] as int;
+      final data = entry['data'] as Map;
+      final timeline = (data['timeline'] as List<dynamic>? ?? []).whereType<Map>().toList();
+      final editedEvents = timeline
+          .where((ev) => (ev['event'] ?? '').toString().toLowerCase() == 'edited')
+          .toList();
+      final changes = (data['changes'] as List<dynamic>? ?? []).whereType<Map>().toList();
+      if (editedEvents.isEmpty && changes.isEmpty) continue;
+
+      final latestEdit = editedEvents.isNotEmpty ? editedEvents.last : null;
+      final byMap = latestEdit?['by'] is Map
+          ? latestEdit!['by'] as Map
+          : (changes.isNotEmpty && changes.first['changed_by'] is Map
+              ? changes.first['changed_by'] as Map
+              : null);
+      final name = byMap?['name']?.toString() ?? '';
+      final role = (byMap?['role'] ?? byMap?['type'] ?? '').toString().toUpperCase();
+      final at = (latestEdit?['at'] ?? changes.firstOrNull?['changed_at'])?.toString();
+      if (name.isNotEmpty) {
+        updates[reqId] = {
+          'edited_by': name,
+          'edited_by_role': role,
+          if (at != null && at.isNotEmpty) 'edited_at': at,
+          if (latestEdit?['message'] != null)
+            'edit_remarks': latestEdit!['message'].toString(),
+        };
+      }
+    }
+    return updates;
+  }
+
+  /// Extracts unique outlets referenced in the fetched focused requests, sorted by name.
+  static List<Map<String, String>> extractUniqueOutlets(
+    List<Map<String, dynamic>> requests,
+  ) {
+    final Map<String, String> byId = {};
+    for (final req in requests) {
+      final items = req['items'] as List<dynamic>? ?? [];
+      for (final raw in items) {
+        if (raw is! Map) continue;
+        final outletId = (raw['outlet_id'] ?? '').toString().trim();
+        if (outletId.isEmpty) continue;
+        final outletName = (raw['outlet_name'] ?? 'Outlet $outletId').toString().trim();
+        byId.putIfAbsent(outletId, () => outletName);
+      }
+    }
+    final list = byId.entries
+        .map((e) => {'id': e.key, 'name': e.value})
+        .toList();
+    list.sort((a, b) => a['name']!.toLowerCase().compareTo(b['name']!.toLowerCase()));
+    return list;
+  }
+
+  /// Returns true if any item in the focused request belongs to [outletId].
+  static bool requestHasOutlet(Map<String, dynamic> req, String outletId) {
+    final items = req['items'] as List<dynamic>? ?? [];
+    return items.any(
+      (raw) => raw is Map && (raw['outlet_id'] ?? '').toString().trim() == outletId,
+    );
+  }
 }
 
-/// Visual strip showing the 4 hierarchy levels: FSE / SO -> ASM -> RSM -> HOD / ADMIN.
+/// Shared Outlet dropdown filter bar for Focused Brand request screens.
+class FocusedOutletFilterDropdown extends StatelessWidget {
+  final List<Map<String, String>> outlets;
+  final String? selectedOutletId;
+  final ValueChanged<String?> onChanged;
+
+  const FocusedOutletFilterDropdown({
+    super.key,
+    required this.outlets,
+    required this.selectedOutletId,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final effectiveValue =
+        selectedOutletId != null && outlets.any((o) => o['id'] == selectedOutletId)
+            ? selectedOutletId
+            : null;
+    final hasSelection = effectiveValue != null;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: hasSelection
+                ? AppColors.primary.withValues(alpha: 0.5)
+                : Colors.grey.shade300,
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.storefront_outlined, size: 18, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String?>(
+                  isExpanded: true,
+                  value: effectiveValue,
+                  isDense: true,
+                  hint: const Text(
+                    "All Outlets",
+                    style: TextStyle(fontSize: 12.5, color: Colors.black87),
+                  ),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: hasSelection ? FontWeight.bold : FontWeight.w500,
+                    color: hasSelection ? AppColors.primary : Colors.black87,
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text("All Outlets"),
+                    ),
+                    ...outlets.map((o) {
+                      final id = o['id'] ?? '';
+                      final name = (o['name'] ?? '').toUpperCase();
+                      return DropdownMenuItem<String?>(
+                        value: id,
+                        child: Text(
+                          "$name (ID: $id)",
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }),
+                  ],
+                  onChanged: onChanged,
+                ),
+              ),
+            ),
+            if (hasSelection)
+              IconButton(
+                constraints: const BoxConstraints(),
+                padding: const EdgeInsets.all(4),
+                tooltip: "Clear Outlet Filter",
+                icon: const Icon(Icons.close, size: 17, color: Colors.red),
+                onPressed: () => onChanged(null),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Visual strip showing the 3 hierarchy levels: FSE / SO -> ASM -> RSM.
 class FocusedHierarchyStrip extends StatelessWidget {
   final String? currentRole;
 
@@ -539,6 +716,566 @@ class FocusedEditedByBanner extends StatelessWidget {
               Icon(Icons.chevron_right, size: 18, color: Colors.amber.shade900),
           ],
         ),
+      ),
+    );
+  }
+}
+
+Future<void> showFocusedRequestHistorySheet(
+  BuildContext context, {
+  required int requestId,
+}) {
+  return showModalBottomSheet(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.white,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+    ),
+    builder: (_) => FocusedRequestHistorySheet(requestId: requestId),
+  );
+}
+
+class FocusedRequestHistorySheet extends StatefulWidget {
+  final int requestId;
+
+  const FocusedRequestHistorySheet({super.key, required this.requestId});
+
+  @override
+  State<FocusedRequestHistorySheet> createState() =>
+      _FocusedRequestHistorySheetState();
+}
+
+class _FocusedRequestHistorySheetState
+    extends State<FocusedRequestHistorySheet> {
+  bool _isLoading = true;
+  String? _error;
+  Map<String, dynamic>? _historyData;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHistory();
+  }
+
+  Future<void> _loadHistory() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    final res = await ApiServices.getFocusedRequestHistory(
+      requestId: widget.requestId,
+    );
+    if (!mounted) return;
+    if (res != null &&
+        (res['status'] == true || res['status_code'] == 200) &&
+        res['data'] is Map) {
+      setState(() {
+        _historyData = Map<String, dynamic>.from(res['data'] as Map);
+        _isLoading = false;
+      });
+    } else {
+      setState(() {
+        _error = res?['message']?.toString() ?? 'Failed to load history.';
+        _isLoading = false;
+      });
+    }
+  }
+
+  Color _eventColor(String event) {
+    switch (event.toLowerCase()) {
+      case 'approved':
+        return Colors.green.shade700;
+      case 'rejected':
+        return Colors.red.shade700;
+      case 'edited':
+        return Colors.amber.shade900;
+      case 'cancelled':
+      case 'canceled':
+        return Colors.grey.shade700;
+      default:
+        return const Color(0xFF3949AB);
+    }
+  }
+
+  IconData _eventIcon(String event) {
+    switch (event.toLowerCase()) {
+      case 'approved':
+        return Icons.check_circle_outline;
+      case 'rejected':
+        return Icons.cancel_outlined;
+      case 'edited':
+        return Icons.edit_outlined;
+      case 'cancelled':
+      case 'canceled':
+        return Icons.block;
+      default:
+        return Icons.send_outlined;
+    }
+  }
+
+  String _formatChangeValue(String field, dynamic raw) {
+    if (raw == null || raw.toString() == 'null') return '-';
+    if (field.contains('date')) return formatFocusedDisplayDate(raw);
+    return raw.toString();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final maxH = MediaQuery.of(context).size.height * 0.82;
+    return SafeArea(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxH),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.history, color: Color(0xFF303865)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      "Request ${widget.requestId} History",
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh, size: 20),
+                    onPressed: _loadHistory,
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            if (_isLoading)
+              const Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(child: LogoProgressIndicator()),
+              )
+            else if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _error!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Colors.red.shade700, fontSize: 13),
+                    ),
+                    const SizedBox(height: 10),
+                    ElevatedButton(
+                      onPressed: _loadHistory,
+                      child: const Text("RETRY"),
+                    ),
+                  ],
+                ),
+              )
+            else
+              Flexible(child: _buildHistoryBody()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHistoryBody() {
+    final data = _historyData ?? const {};
+    final req = data['request'] is Map
+        ? Map<String, dynamic>.from(data['request'] as Map)
+        : <String, dynamic>{};
+    final timeline = (data['timeline'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final changes = (data['changes'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final savedChanges = (data['saved_changes'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    final status = (req['status'] ?? '').toString();
+    final statusColor = focusedStatusColor(status);
+    final reqBy = req['requested_by'] is Map ? req['requested_by'] as Map : null;
+    final approver = req['approver'] is Map ? req['approver'] as Map : null;
+    final reviewer = req['reviewer'] is Map ? req['reviewer'] as Map : null;
+
+    final hasNestedChangesInTimeline = timeline.any(
+      (ev) => (ev['changes'] as List<dynamic>? ?? []).isNotEmpty,
+    );
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (req.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              margin: const EdgeInsets.only(bottom: 14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.grey.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        "Request ${req['request_id'] ?? widget.requestId} • ${req['item_count'] ?? 0} Item(s)",
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (status.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: focusedStatusBgColor(status),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: statusColor.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Text(
+                            status.toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: statusColor,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  if (reqBy != null)
+                    Text(
+                      "Requested By: ${reqBy['name'] ?? '-'} (${reqBy['role'] ?? 'FSE'})",
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  if (approver != null)
+                    Text(
+                      "Approver: ${approver['name'] ?? '-'}",
+                      style:
+                          TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
+                    ),
+                  if (reviewer != null && (reviewer['name'] ?? '').toString().isNotEmpty)
+                    Text(
+                      "Reviewed By: ${reviewer['name']} (${(reviewer['role'] ?? reviewer['type'] ?? '').toString().toUpperCase()})",
+                      style:
+                          TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
+                    ),
+                  if ((req['remarks'] ?? '').toString().trim().isNotEmpty &&
+                      req['remarks'].toString() != 'null')
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        "Remarks: ${req['remarks']}",
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontStyle: FontStyle.italic,
+                          color: Colors.grey.shade800,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
+          if (timeline.isNotEmpty) ...[
+            const Text(
+              "TIMELINE",
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF303865),
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...timeline.map((ev) {
+              final eventName = (ev['event'] ?? '').toString();
+              final color = _eventColor(eventName);
+              final at = (ev['at'] ?? '').toString();
+              final msg = (ev['message'] ?? '').toString();
+              final byMap = ev['by'] is Map ? ev['by'] as Map : null;
+              final byName = byMap?['name']?.toString() ?? '';
+              final byRole =
+                  (byMap?['role'] ?? byMap?['type'] ?? '').toString().toUpperCase();
+              final evRemarks = ev['remarks']?.toString();
+              final evChanges = (ev['changes'] as List<dynamic>? ?? [])
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
+
+              return Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: color.withValues(alpha: 0.35)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(_eventIcon(eventName), size: 17, color: color),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            eventName.toUpperCase(),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                        if (at.isNotEmpty)
+                          Text(
+                            DateFormatter.formatDateTime(at),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (msg.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        msg,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ] else if (byName.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        "$byName${byRole.isNotEmpty ? ' ($byRole)' : ''}",
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                    if (evRemarks != null &&
+                        evRemarks.trim().isNotEmpty &&
+                        evRemarks != 'null')
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          "Remarks: $evRemarks",
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontStyle: FontStyle.italic,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ),
+                    if (evChanges.isNotEmpty) ...[
+                      const Divider(height: 14),
+                      ...evChanges.map((ch) => _buildFieldChangeRow(ch)),
+                    ],
+                  ],
+                ),
+              );
+            }),
+          ],
+
+          if (!hasNestedChangesInTimeline && changes.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Text(
+              "EDITED FIELDS",
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF303865),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.amber.shade50,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: Colors.amber.shade300),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: changes.map(_buildFieldChangeRow).toList(),
+              ),
+            ),
+          ],
+
+          if (savedChanges.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            const Text(
+              "FINAL SAVED TARGETS",
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF15803D),
+              ),
+            ),
+            const SizedBox(height: 8),
+            ...savedChanges.map((sc) {
+              final outlet = sc['outlet_name']?.toString() ?? 'Outlet';
+              final product = sc['product_name']?.toString() ?? '';
+              final sku = sc['sku_name']?.toString() ?? '';
+              final desc = sc['description']?.toString() ?? '';
+              final newMap = sc['new'] is Map ? sc['new'] as Map : null;
+              final qty = newMap?['target_qty']?.toString() ?? '';
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.green.shade200),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            "${outlet.toUpperCase()} • $product",
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        if (qty.isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF15803D),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              "Target: $qty",
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (sku.isNotEmpty)
+                      Text(
+                        sku,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF1B5E20),
+                        ),
+                      ),
+                    if (desc.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          desc,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey.shade700,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFieldChangeRow(Map<String, dynamic> ch) {
+    final outlet = (ch['outlet_name'] ?? '').toString();
+    final sku = (ch['sku_name'] ?? '').toString();
+    final field = (ch['field'] ?? '').toString();
+    final label = (ch['label'] ?? field).toString();
+    final reqVal = _formatChangeValue(field, ch['requested']);
+    final finalVal = _formatChangeValue(field, ch['final']);
+    final byMap = ch['changed_by'] is Map ? ch['changed_by'] as Map : null;
+    final byName = (byMap?['name'] ?? '').toString();
+    final byRole =
+        (byMap?['role'] ?? byMap?['type'] ?? '').toString().toUpperCase();
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade50,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: Colors.amber.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "${outlet.toUpperCase()} • $sku",
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            children: [
+              Text(
+                "$label: ",
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.brown.shade800,
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  "$reqVal  →  $finalVal",
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.amber.shade900,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (byName.isNotEmpty)
+            Text(
+              "By $byName${byRole.isNotEmpty ? ' ($byRole)' : ''}",
+              style: TextStyle(fontSize: 10, color: Colors.grey.shade700),
+            ),
+        ],
       ),
     );
   }

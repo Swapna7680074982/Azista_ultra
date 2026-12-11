@@ -2633,6 +2633,17 @@ class ApiServices {
     );
   }
 
+  /// Focused Request History (timeline, field changes, and saved changes)
+  static Future<Map<String, dynamic>?> getFocusedRequestHistory({
+    required int requestId,
+  }) {
+    return _postFocusedJson(
+      url: AppUrls.focusedHistory,
+      body: {"request_id": requestId},
+      logTag: "Focused Request History",
+    );
+  }
+
   static Future<Map<String, dynamic>?> getTeamMembersSummary({
     required int month,
     required int year,

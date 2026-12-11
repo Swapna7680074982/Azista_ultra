@@ -29,6 +29,7 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
   bool _hideNotificationBanner = false;
   List<Map<String, dynamic>> _requests = [];
   String _searchQuery = "";
+  String? _selectedOutletId;
   final TextEditingController _searchController = TextEditingController();
 
   final List<String> _statusFilters = ["all", "pending", "approved", "rejected", "cancelled"];
@@ -64,13 +65,16 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
       final rawList = data?["requests"] as List<dynamic>? ??
           (res != null && res["data"] is List ? res["data"] as List<dynamic> : []);
 
+      final rawTyped = rawList
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+
       setState(() {
-        final rawTyped = rawList
-            .whereType<Map>()
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
         _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(rawTyped);
       });
+
+      _enrichEditedHistoryMetadata(rawTyped);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -80,6 +84,23 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
+  }
+
+  Future<void> _enrichEditedHistoryMetadata(
+    List<Map<String, dynamic>> currentList,
+  ) async {
+    final updates = await FocusedEditNotificationStore.fetchHistoryEditsForRequests(
+      currentList,
+    );
+    if (updates.isEmpty || !mounted) return;
+    setState(() {
+      _requests = _requests.map((r) {
+        final reqId = int.tryParse(r['request_id']?.toString() ?? '') ?? 0;
+        final patch = updates[reqId];
+        if (patch == null) return r;
+        return {...r, ...patch};
+      }).toList();
+    });
   }
 
   DateTime? _parseDate(String? dateStr) {
@@ -99,7 +120,17 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
   }
 
   List<Map<String, dynamic>> get _filteredRequests {
+    final outlets = FocusedEditNotificationStore.extractUniqueOutlets(_requests);
+    final activeOutletId =
+        _selectedOutletId != null && outlets.any((o) => o['id'] == _selectedOutletId)
+            ? _selectedOutletId
+            : null;
     return _requests.where((r) {
+      if (activeOutletId != null &&
+          !FocusedEditNotificationStore.requestHasOutlet(r, activeOutletId)) {
+        return false;
+      }
+
       if (_selectedDate != null) {
         final dt = _parseDate((r["created_at"] ?? r["created_on"])?.toString());
         if (dt == null ||
@@ -259,7 +290,7 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
                       Icon(Icons.notifications_none, size: 42, color: Colors.grey.shade400),
                       const SizedBox(height: 8),
                       Text(
-                        "No edits have been made by ASM, RSM or HOD/Admin yet.",
+                        "No edits have been made by ASM or RSM yet.",
                         textAlign: TextAlign.center,
                         style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
                       ),
@@ -283,7 +314,15 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
                       return InkWell(
                         onTap: () {
                           Navigator.pop(ctx);
-                          _showRequestEditDetailsDialog(req, info);
+                          final reqIdInt = int.tryParse(reqId) ?? 0;
+                          if (reqIdInt > 0) {
+                            showFocusedRequestHistorySheet(
+                              context,
+                              requestId: reqIdInt,
+                            );
+                          } else {
+                            _showRequestEditDetailsDialog(req, info);
+                          }
                         },
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
@@ -502,6 +541,11 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
             if (editedList.isNotEmpty && !_hideNotificationBanner)
               _buildNotificationBanner(editedList),
             _buildCalendarFilterBar(),
+            FocusedOutletFilterDropdown(
+              outlets: FocusedEditNotificationStore.extractUniqueOutlets(_requests),
+              selectedOutletId: _selectedOutletId,
+              onChanged: (val) => setState(() => _selectedOutletId = val),
+            ),
             _buildSearchBar(),
             Expanded(
               child: _isLoading
@@ -626,39 +670,71 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: InkWell(
-        onTap: () => _selectDate(context),
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: hasDate ? AppColors.primary.withValues(alpha: 0.5) : Colors.grey.shade300,
-            ),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: hasDate ? AppColors.primary.withValues(alpha: 0.5) : Colors.grey.shade300,
           ),
-          child: Row(
-            children: [
-              const Icon(Icons.calendar_today, size: 17, color: AppColors.primary),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  dateText,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: hasDate ? FontWeight.bold : FontWeight.w500,
-                    color: hasDate ? AppColors.primary : Colors.black87,
-                  ),
+        ),
+        child: Row(
+          children: [
+            IconButton(
+              constraints: const BoxConstraints(),
+              padding: const EdgeInsets.all(4),
+              icon: const Icon(Icons.chevron_left, size: 20, color: AppColors.primary),
+              tooltip: "Previous Day",
+              onPressed: () {
+                final base = _selectedDate ?? DateTime.now();
+                setState(() => _selectedDate = base.subtract(const Duration(days: 1)));
+              },
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: InkWell(
+                onTap: () => _selectDate(context),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.calendar_today, size: 16, color: AppColors.primary),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        dateText,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: hasDate ? FontWeight.bold : FontWeight.w500,
+                          color: hasDate ? AppColors.primary : Colors.black87,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              if (hasDate)
-                GestureDetector(
-                  onTap: () => setState(() => _selectedDate = null),
-                  child: const Icon(Icons.close, size: 18, color: Colors.red),
-                ),
-            ],
-          ),
+            ),
+            if (hasDate)
+              IconButton(
+                constraints: const BoxConstraints(),
+                padding: const EdgeInsets.all(4),
+                tooltip: "Clear Date Filter",
+                icon: const Icon(Icons.close, size: 17, color: Colors.red),
+                onPressed: () => setState(() => _selectedDate = null),
+              ),
+            const SizedBox(width: 2),
+            IconButton(
+              constraints: const BoxConstraints(),
+              padding: const EdgeInsets.all(4),
+              icon: const Icon(Icons.chevron_right, size: 20, color: AppColors.primary),
+              tooltip: "Next Day",
+              onPressed: () {
+                final base = _selectedDate ?? DateTime.now();
+                setState(() => _selectedDate = base.add(const Duration(days: 1)));
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -732,10 +808,39 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  "Request $requestId  •  ${items.length} Item(s)",
-                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Text(
+                    "Request $requestId  •  ${items.length} Item(s)",
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  ),
                 ),
+                if (requestId > 0)
+                  InkWell(
+                    onTap: () => showFocusedRequestHistorySheet(
+                      context,
+                      requestId: requestId,
+                    ),
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.history, size: 15, color: Colors.indigo.shade700),
+                          const SizedBox(width: 3),
+                          Text(
+                            "History",
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.indigo.shade700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -792,7 +897,16 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
             if (editInfo != null)
               FocusedEditedByBanner(
                 info: editInfo,
-                onTap: () => _showRequestEditDetailsDialog(req, editInfo),
+                onTap: () {
+                  if (requestId > 0) {
+                    showFocusedRequestHistorySheet(
+                      context,
+                      requestId: requestId,
+                    );
+                  } else {
+                    _showRequestEditDetailsDialog(req, editInfo);
+                  }
+                },
               ),
             if (isPending && requestId > 0) ...[
               const SizedBox(height: 4),

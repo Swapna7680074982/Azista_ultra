@@ -44,6 +44,7 @@ class AppUrls {
   static const String focusedRequests = "$astraBaseUrl/distribution/focused_requests";
   static const String focusedRequestReview = "$astraBaseUrl/distribution/focused_request_review";
   static const String focusedSubmit = "$astraBaseUrl/distribution/focused_submit";
+  static const String focusedHistory = "$astraBaseUrl/distribution/focused_history";
 
   // Outlet Geo Requests & Coordinate APIs
   static const String raiseOutletGeoRequest = "$astraBaseUrl/distribution/raise_outlet_geo_request";

@@ -142,6 +142,7 @@ class AddFocusedBrandsScreen extends StatefulWidget {
   final int? resubmitRequestId;
   final String? rejectionRemarks;
   final int? managerEditRequestId;
+  final String? managerEditRequestStatus;
   final int? targetFseUserId;
   final String? targetFseName;
   final String? editorName;
@@ -155,6 +156,7 @@ class AddFocusedBrandsScreen extends StatefulWidget {
     this.resubmitRequestId,
     this.rejectionRemarks,
     this.managerEditRequestId,
+    this.managerEditRequestStatus,
     this.targetFseUserId,
     this.targetFseName,
     this.editorName,
@@ -499,6 +501,7 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
                   (widget.initialRequestItems?.isNotEmpty ?? false)),
           resubmitRequestId: widget.resubmitRequestId,
           managerEditRequestId: widget.managerEditRequestId,
+          managerEditRequestStatus: widget.managerEditRequestStatus,
           editorName: widget.editorName,
           editorRole: widget.editorRole,
           originalRequestItems: widget.initialRequestItems,
@@ -2168,6 +2171,7 @@ class _FocusedBrandsPreviewScreen extends StatefulWidget {
   final bool isResubmit;
   final int? resubmitRequestId;
   final int? managerEditRequestId;
+  final String? managerEditRequestStatus;
   final String? editorName;
   final String? editorRole;
   final List<Map<String, dynamic>>? originalRequestItems;
@@ -2180,6 +2184,7 @@ class _FocusedBrandsPreviewScreen extends StatefulWidget {
     this.isResubmit = false,
     this.resubmitRequestId,
     this.managerEditRequestId,
+    this.managerEditRequestStatus,
     this.editorName,
     this.editorRole,
     this.originalRequestItems,
@@ -2230,7 +2235,7 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
     return sum;
   }
 
-  Future<void> _confirmAndSubmit() async {
+  Future<void> _confirmAndSubmit({String managerReviewAction = 'edit'}) async {
     final List<Map<String, dynamic>> flatItems = [];
     final List<String> rowLabels = [];
 
@@ -2264,7 +2269,8 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
         origByKey[key] = raw;
       }
 
-      final List<Map<String, dynamic>> updatedItems = [];
+      final List<Map<String, dynamic>> reviewItems = [];
+      final List<String> editRowLabels = [];
       for (final assignment in widget.assignments) {
         final outletIdInt = int.tryParse(assignment.outlet.id);
         if (outletIdInt == null) continue;
@@ -2278,55 +2284,181 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
                 sku.toDate != null ? _apiDateFormat.format(sku.toDate!) : '';
             final key = '${outletIdInt}_${sku.skuId}';
             final orig = origByKey[key];
-            final row = orig != null
-                ? Map<String, dynamic>.from(orig)
-                : <String, dynamic>{
-                    "outlet_id": outletIdInt,
-                    "outlet_name": assignment.outlet.name,
-                    "product_id": group.productId,
-                    "product_name": group.productName,
-                    "sku_id": sku.skuId,
-                    "sku_name": sku.skuName,
-                    "requested_target_qty": qty,
-                    "requested_from_date": fromStr,
-                    "requested_to_date": toStr,
-                    "change_type": "new",
-                  };
-            row["requested_target_qty"] ??= row["target_qty"];
-            row["requested_from_date"] ??= row["from_date"];
-            row["requested_to_date"] ??= row["to_date"];
-            row["target_qty"] = qty;
-            row["from_date"] = fromStr;
-            row["to_date"] = toStr;
-            updatedItems.add(row);
+            final origItemId = int.tryParse(orig?['item_id']?.toString() ?? '');
+            reviewItems.add({
+              if (origItemId != null) "item_id": origItemId,
+              "outlet_id": outletIdInt,
+              "product_id": group.productId,
+              "sku_id": sku.skuId,
+              "target_qty": qty,
+              "from_date": fromStr,
+              "to_date": toStr,
+            });
+            editRowLabels.add("${assignment.outlet.name.toUpperCase()} • ${sku.skuName}");
           }
         }
       }
 
-      final editorRoleLabel = RoleHelper.hierarchyBadge(widget.editorRole);
-      final editorDisplayName = (widget.editorName ?? '').trim().isNotEmpty
-          ? widget.editorName!.trim()
-          : editorRoleLabel;
       final remarks = _editRemarksController.text.trim();
-
-      FocusedEditNotificationStore.recordLocalEdit(
-        requestId: widget.managerEditRequestId!,
-        editedByName: editorDisplayName,
-        editedByRole: editorRoleLabel,
-        remarks: remarks,
-        updatedItems: updatedItems,
-      );
-
-      SuccessDialog.show(
+      setState(() => _isSubmitting = true);
+      LoadingDialog.show(
         context,
-        message:
-            "Request ${widget.managerEditRequestId} updated by $editorDisplayName ($editorRoleLabel).\nFSE will be notified of these changes.",
-        onDismiss: () {
-          if (mounted) {
-            Navigator.pop(context, true);
-          }
-        },
+        message: managerReviewAction == 'approve'
+            ? "Saving changes & approving..."
+            : "Updating request...",
       );
+
+      var response = await ApiServices.reviewFocusedRequest(
+        requestId: widget.managerEditRequestId!,
+        action: managerReviewAction,
+        remarks: remarks,
+        items: reviewItems,
+      );
+
+      // If backend uses 'update' instead of 'edit' for standalone edits, retry once cleanly.
+      if (managerReviewAction == 'edit' &&
+          response != null &&
+          response['status'] != true &&
+          response['status_code'] != 200) {
+        final errLower = (response['message'] ?? '').toString().toLowerCase();
+        if (errLower.contains('action') || errLower.contains('invalid')) {
+          final updateRes = await ApiServices.reviewFocusedRequest(
+            requestId: widget.managerEditRequestId!,
+            action: 'update',
+            remarks: remarks,
+            items: reviewItems,
+          );
+          if (updateRes != null &&
+              (updateRes['status'] == true || updateRes['status_code'] == 200)) {
+            response = updateRes;
+          }
+        }
+      }
+
+      if (!mounted) return;
+      LoadingDialog.hide(context);
+      setState(() => _isSubmitting = false);
+
+      if (response != null &&
+          (response['status'] == true || response['status_code'] == 200)) {
+        SuccessDialog.show(
+          context,
+          message: response['message']?.toString() ??
+              "Request ${widget.managerEditRequestId} updated successfully!",
+          onDismiss: () {
+            if (mounted) {
+              Navigator.pop(context, true);
+            }
+          },
+        );
+      } else {
+        final errMsg = response?['message']?.toString() ?? "Failed to update request.";
+        final errLower = errMsg.toLowerCase();
+        final needsApproveFlow = managerReviewAction == 'edit' &&
+            (errLower.contains('action') ||
+                errLower.contains('invalid') ||
+                errLower.contains('approve') ||
+                errLower.contains('allowed'));
+
+        if (needsApproveFlow) {
+          final approveWithEdits = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text(
+                "Save & Approve Request?",
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              content: Text(
+                "Standalone edit is not enabled for this request status ($errMsg).\n\nWould you like to save your edits and approve Request ${widget.managerEditRequestId} now?",
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: const Text("CANCEL"),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text("APPROVE WITH EDITS"),
+                ),
+              ],
+            ),
+          );
+
+          if (approveWithEdits == true && mounted) {
+            setState(() => _isSubmitting = true);
+            LoadingDialog.show(context);
+            final approveRes = await ApiServices.reviewFocusedRequest(
+              requestId: widget.managerEditRequestId!,
+              action: 'approve',
+              remarks: remarks,
+              items: reviewItems,
+            );
+            if (!mounted) return;
+            LoadingDialog.hide(context);
+            setState(() => _isSubmitting = false);
+            if (approveRes != null &&
+                (approveRes['status'] == true || approveRes['status_code'] == 200)) {
+              SuccessDialog.show(
+                context,
+                message: approveRes['message']?.toString() ??
+                    "Request ${widget.managerEditRequestId} approved with edits!",
+                onDismiss: () {
+                  if (mounted) {
+                    Navigator.pop(context, true);
+                  }
+                },
+              );
+              return;
+            }
+            response = approveRes;
+          } else {
+            return;
+          }
+        }
+
+        final errorsList = response?['errors'];
+        if (errorsList is List && errorsList.isNotEmpty) {
+          final details = errorsList
+              .map((e) => e is Map ? (e['message'] ?? e.toString()) : e.toString())
+              .where((s) => s.toString().trim().isNotEmpty)
+              .join("\n• ");
+          await showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(
+                response?['message']?.toString() ?? "Validation Failed",
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.red),
+              ),
+              content: SingleChildScrollView(
+                child: Text(
+                  details.isNotEmpty ? "• $details" : errMsg,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text("OK"),
+                ),
+              ],
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                response?['message']?.toString() ?? "Failed to update request.",
+              ),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+      }
       return;
     }
 
@@ -2615,30 +2747,81 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        flex: 2,
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: widget.managerEditRequestId != null
-                                ? const Color(0xFF3949AB)
-                                : const Color(0xFF15803D),
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8)),
-                          ),
-                          onPressed: _isSubmitting ? null : _confirmAndSubmit,
-                          icon: const Icon(Icons.check_circle_outline, size: 18),
-                          label: Text(
-                            widget.managerEditRequestId != null
-                                ? "SAVE CHANGES"
-                                : "CONFIRM & SUBMIT",
-                            style: const TextStyle(
-                                fontWeight: FontWeight.bold, fontSize: 13.5),
+                      const SizedBox(width: 8),
+                      if (widget.managerEditRequestId != null &&
+                          (widget.managerEditRequestStatus ?? '') == 'pending') ...[
+                        Expanded(
+                          flex: 2,
+                          child: OutlinedButton(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: const Color(0xFF3949AB),
+                              side: const BorderSide(color: Color(0xFF3949AB)),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: _isSubmitting
+                                ? null
+                                : () => _confirmAndSubmit(managerReviewAction: 'edit'),
+                            child: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                "SAVE EDITS",
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 12.5),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          flex: 2,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF15803D),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: _isSubmitting
+                                ? null
+                                : () => _confirmAndSubmit(managerReviewAction: 'approve'),
+                            icon: const Icon(Icons.check_circle_outline, size: 17),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                "SAVE & APPROVE",
+                                style: TextStyle(
+                                    fontWeight: FontWeight.bold, fontSize: 12.5),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ] else
+                        Expanded(
+                          flex: 2,
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: widget.managerEditRequestId != null
+                                  ? const Color(0xFF3949AB)
+                                  : const Color(0xFF15803D),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: _isSubmitting ? null : () => _confirmAndSubmit(),
+                            icon: const Icon(Icons.check_circle_outline, size: 18),
+                            label: Text(
+                              widget.managerEditRequestId != null
+                                  ? "SAVE CHANGES"
+                                  : "CONFIRM & SUBMIT",
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold, fontSize: 13.5),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ],
