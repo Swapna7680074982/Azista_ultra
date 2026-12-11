@@ -88,7 +88,7 @@ class ProfileDrawer extends StatelessWidget {
 
           Consumer<AppStateProvider>(
             builder: (context, appState, _) {
-              if (appState.userRole == 'AM' || appState.userRole == 'RM' || appState.userRole == 'ASM' || appState.userRole == 'RSM') {
+              if (appState.isManager) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [

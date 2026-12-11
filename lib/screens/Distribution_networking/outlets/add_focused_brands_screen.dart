@@ -7,8 +7,10 @@ import '../../../constants/app_colors.dart';
 import '../../../permissions/AppStateProvider.dart';
 import '../../../services/api_services.dart';
 import '../../../utilities/common_widgets.dart';
+import '../../../utilities/role_helper.dart';
 import 'outlet_activity_provider.dart';
 import 'outlet_provider.dart';
+import '../../focused_requests/focused_request_widgets.dart';
 import '../../focused_requests/my_focused_requests_screen.dart';
 import '../../focused_requests/focused_brand_requests_screen.dart';
 
@@ -139,6 +141,11 @@ class AddFocusedBrandsScreen extends StatefulWidget {
   final List<Map<String, dynamic>>? initialRequestItems;
   final int? resubmitRequestId;
   final String? rejectionRemarks;
+  final int? managerEditRequestId;
+  final int? targetFseUserId;
+  final String? targetFseName;
+  final String? editorName;
+  final String? editorRole;
 
   const AddFocusedBrandsScreen({
     super.key,
@@ -147,6 +154,11 @@ class AddFocusedBrandsScreen extends StatefulWidget {
     this.initialRequestItems,
     this.resubmitRequestId,
     this.rejectionRemarks,
+    this.managerEditRequestId,
+    this.targetFseUserId,
+    this.targetFseName,
+    this.editorName,
+    this.editorRole,
   });
 
   @override
@@ -336,15 +348,56 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
 
   Future<void> _fetchRouteOutlets() async {
     try {
-      final res = await ApiServices.getUserOutlets(routeId: widget.initialRouteId);
-      if (res != null && res['data'] is List) {
-        final List<Outlet> loaded = [];
-        for (final item in (res['data'] as List)) {
-          if (item is Map) {
-            loaded.add(Outlet.fromJson(Map<String, dynamic>.from(item)));
+      final Map<String, Outlet> mergedById = {};
+
+      // In manager edit mode, also pull outlets belonging to the FSE and manager scope.
+      if (widget.managerEditRequestId != null) {
+        if (widget.targetFseUserId != null) {
+          final now = DateTime.now();
+          final fseRes = await ApiServices.getTeamMemberOutlets(
+            userId: widget.targetFseUserId!,
+            month: now.month,
+            year: now.year,
+          );
+          if (fseRes != null && fseRes['data'] is List) {
+            for (final item in (fseRes['data'] as List)) {
+              if (item is Map) {
+                final o = Outlet.fromJson(Map<String, dynamic>.from(item));
+                if (o.id.isNotEmpty) mergedById[o.id] = o;
+              }
+            }
           }
         }
-        _outlets = loaded;
+
+        final histRes = await ApiServices.getFocusedOutletsHistory(
+          scope: "all",
+          limit: 200,
+          includeAssignments: false,
+        );
+        final histData = histRes != null && histRes['data'] is Map
+            ? histRes['data'] as Map
+            : null;
+        final histOutlets = histData?['outlets'] as List<dynamic>? ?? [];
+        for (final item in histOutlets) {
+          if (item is Map) {
+            final o = Outlet.fromJson(Map<String, dynamic>.from(item));
+            if (o.id.isNotEmpty) mergedById.putIfAbsent(o.id, () => o);
+          }
+        }
+      }
+
+      final res = await ApiServices.getUserOutlets(routeId: widget.initialRouteId);
+      if (res != null && res['data'] is List) {
+        for (final item in (res['data'] as List)) {
+          if (item is Map) {
+            final o = Outlet.fromJson(Map<String, dynamic>.from(item));
+            if (o.id.isNotEmpty) mergedById.putIfAbsent(o.id, () => o);
+          }
+        }
+      }
+
+      if (mergedById.isNotEmpty) {
+        _outlets = mergedById.values.toList();
       } else {
         // Fallback to already-loaded outlets in OutletProvider if any
         if (mounted) {
@@ -395,6 +448,7 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
         builder: (_) => _AssignProductsScreen(
           outlets: outlets,
           existingAssignmentsByOutlet: existingMap,
+          isManagerEdit: widget.managerEditRequestId != null,
         ),
       ),
     );
@@ -440,9 +494,14 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
           routeId: widget.initialRouteId,
           routeName: widget.initialRouteName ?? '',
           assignments: items,
-          isResubmit: widget.resubmitRequestId != null ||
-              (widget.initialRequestItems?.isNotEmpty ?? false),
+          isResubmit: widget.managerEditRequestId == null &&
+              (widget.resubmitRequestId != null ||
+                  (widget.initialRequestItems?.isNotEmpty ?? false)),
           resubmitRequestId: widget.resubmitRequestId,
+          managerEditRequestId: widget.managerEditRequestId,
+          editorName: widget.editorName,
+          editorRole: widget.editorRole,
+          originalRequestItems: widget.initialRequestItems,
           onEditOutlet: (outlet) async {
             Navigator.pop(context, false);
             await _openAssignProductsForOutlet(outlet);
@@ -468,9 +527,11 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
       backgroundColor: Colors.white,
       appBar: AppBar(
         title: Text(
-          widget.resubmitRequestId != null
-              ? "RESUBMIT FOCUSED BRANDS"
-              : "ASSIGN FOCUSED BRANDS",
+          widget.managerEditRequestId != null
+              ? "EDIT REQUEST ${widget.managerEditRequestId}"
+              : (widget.resubmitRequestId != null
+                  ? "RESUBMIT FOCUSED BRANDS"
+                  : "ASSIGN FOCUSED BRANDS"),
           style: const TextStyle(
             color: AppColors.white,
             fontSize: 17,
@@ -490,7 +551,7 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
         ),
         iconTheme: const IconThemeData(color: AppColors.white),
         actions: [
-          if (widget.resubmitRequestId == null)
+          if (widget.resubmitRequestId == null && widget.managerEditRequestId == null)
             IconButton(
               tooltip: context.read<AppStateProvider>().isManager
                   ? "Focused Brand Requests"
@@ -520,6 +581,25 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
         bottom: true,
         child: Column(
           children: [
+            if (widget.managerEditRequestId != null)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.indigo.shade200),
+                ),
+                child: Text(
+                  "Editing FSE Request (${widget.targetFseName ?? 'FSE'}) • You can add/remove outlets & edit products/targets/dates",
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF303865),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             if (widget.resubmitRequestId != null &&
                 widget.rejectionRemarks != null &&
                 widget.rejectionRemarks!.trim().isNotEmpty)
@@ -850,8 +930,28 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
                                         ),
                                       ),
                                       const SizedBox(width: 8),
+                                      if (hasStaged && widget.managerEditRequestId != null) ...[
+                                        InkWell(
+                                          onTap: () {
+                                            setState(() {
+                                              final removed =
+                                                  _stagedAssignments.remove(outlet.id);
+                                              removed?.dispose();
+                                            });
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(4),
+                                            child: Icon(
+                                              Icons.delete_outline,
+                                              size: 20,
+                                              color: Colors.red.shade700,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                      ],
                                       SizedBox(
-                                        width: 88,
+                                        width: 82,
                                         height: 34,
                                         child: ElevatedButton(
                                           style: ElevatedButton.styleFrom(
@@ -968,7 +1068,9 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
                         onPressed: _openPreviewScreen,
                         icon: const Icon(Icons.preview_outlined, size: 18),
                         label: Text(
-                          "PREVIEW & SUBMIT (${stagedList.length} OUTLET${stagedList.length == 1 ? '' : 'S'})",
+                          widget.managerEditRequestId != null
+                              ? "PREVIEW & SAVE (${stagedList.length} OUTLET${stagedList.length == 1 ? '' : 'S'})"
+                              : "PREVIEW & SUBMIT (${stagedList.length} OUTLET${stagedList.length == 1 ? '' : 'S'})",
                           style: const TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 13.5,
@@ -1000,10 +1102,12 @@ class _AssignScreenResult {
 class _AssignProductsScreen extends StatefulWidget {
   final List<Outlet> outlets;
   final Map<String, _OutletAssignedData> existingAssignmentsByOutlet;
+  final bool isManagerEdit;
 
   const _AssignProductsScreen({
     required this.outlets,
     this.existingAssignmentsByOutlet = const {},
+    this.isManagerEdit = false,
   });
 
   @override
@@ -1023,6 +1127,10 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
   Outlet get _activeOutlet => widget.outlets[_activeOutletIndex];
   List<_ProductAssignmentGroup> get _groups =>
       _groupsByOutletId[_activeOutlet.id] ?? [];
+  DateTime get _todayDate {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
 
   @override
   void initState() {
@@ -1142,7 +1250,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
           final sId = int.tryParse(rawSku['sku_id']?.toString() ?? '');
           if (sId == null) continue;
           final sName =
-              (rawSku['sku_displayname'] ?? rawSku['sku_name'] ?? 'SKU $sId').toString();
+              (rawSku['sku_displayname'] ?? rawSku['sku_name'] ?? 'Product $sId').toString();
 
           final existing = prefilledBySkuKey['${pId}_$sId'];
           if (existing != null) {
@@ -1152,7 +1260,11 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
               isSelected: existing.isSelected,
               wasInitiallyActive: existing.wasInitiallyActive,
               initialTarget: existing.targetController.text,
-              fromDate: existing.fromDate,
+              fromDate: existing.isSelected
+                  ? (widget.isManagerEdit
+                      ? (existing.fromDate ?? _todayDate)
+                      : _todayDate)
+                  : null,
               toDate: existing.toDate,
             ));
           } else {
@@ -1223,7 +1335,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
           final src = sourceSelected['${g.productId}_${s.skuId}'];
           if (src != null) {
             s.isSelected = true;
-            s.fromDate = src.fromDate;
+            s.fromDate = widget.isManagerEdit ? src.fromDate : _todayDate;
             s.toDate = src.toDate;
             s.targetController.text = src.targetController.text;
           }
@@ -1245,13 +1357,20 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
     required _SkuAssignmentItem sku,
     required bool isFromDate,
   }) async {
-    final now = DateTime.now();
-    final initial = isFromDate ? (sku.fromDate ?? now) : (sku.toDate ?? sku.fromDate ?? now);
+    final today = _todayDate;
+    final initial = isFromDate
+        ? (widget.isManagerEdit ? (sku.fromDate ?? today) : today)
+        : ((sku.toDate != null &&
+                (widget.isManagerEdit || !sku.toDate!.isBefore(today)))
+            ? sku.toDate!
+            : today);
     final picked = await showDatePicker(
       context: context,
       initialDate: initial,
-      firstDate: DateTime(2024, 1, 1),
-      lastDate: DateTime(2030, 12, 31),
+      firstDate: widget.isManagerEdit ? DateTime(2024, 1, 1) : today,
+      lastDate: (isFromDate && !widget.isManagerEdit)
+          ? today
+          : DateTime(2030, 12, 31),
       builder: (context, child) {
         return Theme(
           data: Theme.of(context).copyWith(
@@ -1268,15 +1387,14 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
     if (picked != null && mounted) {
       setState(() {
         if (isFromDate) {
-          sku.fromDate = picked;
-          if (sku.toDate != null && sku.toDate!.isBefore(picked)) {
-            sku.toDate = picked;
+          final nextFrom = widget.isManagerEdit ? picked : today;
+          sku.fromDate = nextFrom;
+          if (sku.toDate != null && sku.toDate!.isBefore(nextFrom)) {
+            sku.toDate = nextFrom;
           }
         } else {
+          sku.fromDate ??= today;
           sku.toDate = picked;
-          if (sku.fromDate != null && picked.isBefore(sku.fromDate!)) {
-            sku.fromDate = picked;
-          }
         }
       });
     }
@@ -1327,7 +1445,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
 
       if (_isMultiOutlet && changedGroups.isEmpty && widget.outlets.any((o) => _hasChangesForOutlet(o.id))) {
         setState(() => _activeOutletIndex = i);
-        _showError("Please select at least one SKU for ${outlet.name.toUpperCase()}.");
+        _showError("Please select at least one product for ${outlet.name.toUpperCase()}.");
         return false;
       }
 
@@ -1340,7 +1458,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
           g.dispose();
         }
       }
-      _showError("Please tick at least one SKU and enter Target Qty.");
+      _showError("Please tick at least one product and enter Target Qty.");
       return false;
     }
 
@@ -1501,7 +1619,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                               borderRadius: BorderRadius.circular(10),
                                             ),
                                             child: Text(
-                                              "$skuCount SKU${skuCount == 1 ? '' : 's'}",
+                                              "$skuCount Selected",
                                               style: TextStyle(
                                                 fontSize: 10,
                                                 fontWeight: FontWeight.bold,
@@ -1531,7 +1649,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                       controller: _searchController,
                       onChanged: (val) => setState(() => _searchQuery = val),
                       decoration: InputDecoration(
-                        hintText: "Search product or SKU",
+                        hintText: "Search product",
                         hintStyle: const TextStyle(fontSize: 13),
                         prefixIcon: const Icon(Icons.search, size: 20),
                         suffixIcon: _searchQuery.isNotEmpty
@@ -1572,7 +1690,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                         const SizedBox(width: 30),
                         Expanded(
                           child: Text(
-                            "SKU",
+                            "PRODUCT",
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
@@ -1630,16 +1748,11 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                             onChanged: (val) {
                                               final checked = val ?? false;
                                               setState(() {
-                                                final templateSku =
-                                                    group.skus.where((s) => s.fromDate != null && s.toDate != null).firstOrNull;
-                                                final fillFrom = templateSku?.fromDate ?? DateTime.now();
-                                                final fillTo = templateSku?.toDate ??
-                                                    DateTime(fillFrom.year, fillFrom.month + 1, 0);
+                                                final today = _todayDate;
                                                 for (final s in group.skus) {
                                                   s.isSelected = checked;
-                                                  if (checked) {
-                                                    s.fromDate ??= fillFrom;
-                                                    s.toDate ??= fillTo;
+                                                  if (checked && !widget.isManagerEdit) {
+                                                    s.fromDate = today;
                                                   }
                                                 }
                                               });
@@ -1649,7 +1762,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                         const SizedBox(width: 8),
                                         Expanded(
                                           child: Text(
-                                            "${group.productName.toUpperCase()} (${group.skus.length} SKU${group.skus.length == 1 ? '' : 's'})",
+                                            "${group.productName.toUpperCase()} (${group.skus.length})",
                                             style: const TextStyle(
                                               fontSize: 13,
                                               fontWeight: FontWeight.bold,
@@ -1703,7 +1816,11 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                                       activeColor: const Color(0xFF1D4ED8),
                                                       onChanged: (val) {
                                                         setState(() {
-                                                          sku.isSelected = val ?? false;
+                                                          final checked = val ?? false;
+                                                          sku.isSelected = checked;
+                                                          if (checked && !widget.isManagerEdit) {
+                                                            sku.fromDate = _todayDate;
+                                                          }
                                                         });
                                                       },
                                                     ),
@@ -1768,12 +1885,16 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                                             horizontal: 8),
                                                         decoration: BoxDecoration(
                                                           color: enabled
-                                                              ? Colors.white
+                                                              ? (widget.isManagerEdit
+                                                                  ? Colors.white
+                                                                  : const Color(0xFFF1F5F9))
                                                               : const Color(0xFFE5E7EB),
                                                           borderRadius: BorderRadius.circular(6),
                                                           border: Border.all(
                                                             color: enabled
-                                                                ? const Color(0xFF3949AB)
+                                                                ? (widget.isManagerEdit
+                                                                    ? const Color(0xFF3949AB)
+                                                                    : const Color(0xFF94A3B8))
                                                                 : Colors.grey.shade300,
                                                           ),
                                                         ),
@@ -1784,17 +1905,26 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                                                 fit: BoxFit.scaleDown,
                                                                 alignment: Alignment.centerLeft,
                                                                 child: Text(
-                                                                  sku.fromDate != null
-                                                                      ? _displayDateFormat
-                                                                          .format(sku.fromDate!)
-                                                                      : "From Date",
+                                                                  widget.isManagerEdit
+                                                                      ? (sku.fromDate != null
+                                                                          ? _displayDateFormat
+                                                                              .format(sku.fromDate!)
+                                                                          : "From Date")
+                                                                      : (enabled
+                                                                          ? _displayDateFormat.format(
+                                                                              sku.fromDate ??
+                                                                                  _todayDate)
+                                                                          : "From Date"),
                                                                   style: TextStyle(
                                                                     fontSize: 12,
-                                                                    fontWeight: sku.fromDate != null
+                                                                    fontWeight: enabled &&
+                                                                            (!widget.isManagerEdit ||
+                                                                                sku.fromDate != null)
                                                                         ? FontWeight.w500
                                                                         : FontWeight.normal,
                                                                     color: enabled &&
-                                                                            sku.fromDate != null
+                                                                            (!widget.isManagerEdit ||
+                                                                                sku.fromDate != null)
                                                                         ? Colors.black87
                                                                         : Colors.grey.shade500,
                                                                   ),
@@ -1803,10 +1933,14 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                                             ),
                                                             const SizedBox(width: 4),
                                                             Icon(
-                                                              Icons.calendar_today_outlined,
+                                                              widget.isManagerEdit
+                                                                  ? Icons.calendar_today_outlined
+                                                                  : Icons.lock_outline,
                                                               size: 13,
                                                               color: enabled
-                                                                  ? Colors.black87
+                                                                  ? (widget.isManagerEdit
+                                                                      ? Colors.black87
+                                                                      : Colors.grey.shade700)
                                                                   : Colors.grey.shade500,
                                                             ),
                                                           ],
@@ -1951,7 +2085,9 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          "Tick a SKU and enter its From date, To date and Target qty. Tick a product to fill the dates of all its SKUs at once. Unticking an assigned SKU makes it inactive.",
+                          widget.isManagerEdit
+                              ? "Tick products, choose From/To dates and Target qty. Unticking an item removes it."
+                              : "Tick a product and enter its To date and Target qty (From date is frozen to today). Unticking an assigned product makes it inactive.",
                           style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600, height: 1.3),
                         ),
                         const SizedBox(height: 10),
@@ -1988,7 +2124,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                 onPressed: () =>
                                     _validateAndFinish(openPreviewImmediately: false),
                                 child: const Text(
-                                  "Save & Back",
+                                  "Save & Next",
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
                                 ),
                               ),
@@ -2031,6 +2167,10 @@ class _FocusedBrandsPreviewScreen extends StatefulWidget {
   final List<_OutletAssignedData> assignments;
   final bool isResubmit;
   final int? resubmitRequestId;
+  final int? managerEditRequestId;
+  final String? editorName;
+  final String? editorRole;
+  final List<Map<String, dynamic>>? originalRequestItems;
   final Future<void> Function(Outlet outlet) onEditOutlet;
 
   const _FocusedBrandsPreviewScreen({
@@ -2039,6 +2179,10 @@ class _FocusedBrandsPreviewScreen extends StatefulWidget {
     required this.assignments,
     this.isResubmit = false,
     this.resubmitRequestId,
+    this.managerEditRequestId,
+    this.editorName,
+    this.editorRole,
+    this.originalRequestItems,
     required this.onEditOutlet,
   });
 
@@ -2049,8 +2193,24 @@ class _FocusedBrandsPreviewScreen extends StatefulWidget {
 class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen> {
   final DateFormat _apiDateFormat = DateFormat('yyyy-MM-dd');
   final DateFormat _displayDateFormat = DateFormat('dd MMM yyyy');
+  late final TextEditingController _editRemarksController;
   bool _isSubmitting = false;
   bool _groupByProduct = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final roleLabel = RoleHelper.hierarchyBadge(widget.editorRole);
+    _editRemarksController = TextEditingController(
+      text: widget.managerEditRequestId != null ? "Updated by $roleLabel" : "",
+    );
+  }
+
+  @override
+  void dispose() {
+    _editRemarksController.dispose();
+    super.dispose();
+  }
 
   int get _totalOutlets => widget.assignments.length;
 
@@ -2095,6 +2255,79 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
           rowLabels.add("${assignment.outlet.name.toUpperCase()} • ${sku.skuName}");
         }
       }
+    }
+
+    if (widget.managerEditRequestId != null) {
+      final origByKey = <String, Map<String, dynamic>>{};
+      for (final raw in widget.originalRequestItems ?? const []) {
+        final key = '${raw['outlet_id']}_${raw['sku_id']}';
+        origByKey[key] = raw;
+      }
+
+      final List<Map<String, dynamic>> updatedItems = [];
+      for (final assignment in widget.assignments) {
+        final outletIdInt = int.tryParse(assignment.outlet.id);
+        if (outletIdInt == null) continue;
+        for (final group in assignment.productGroups) {
+          for (final sku in group.skus) {
+            if (!sku.isSelected) continue;
+            final qty = int.tryParse(sku.targetController.text.trim()) ?? 0;
+            final fromStr =
+                sku.fromDate != null ? _apiDateFormat.format(sku.fromDate!) : '';
+            final toStr =
+                sku.toDate != null ? _apiDateFormat.format(sku.toDate!) : '';
+            final key = '${outletIdInt}_${sku.skuId}';
+            final orig = origByKey[key];
+            final row = orig != null
+                ? Map<String, dynamic>.from(orig)
+                : <String, dynamic>{
+                    "outlet_id": outletIdInt,
+                    "outlet_name": assignment.outlet.name,
+                    "product_id": group.productId,
+                    "product_name": group.productName,
+                    "sku_id": sku.skuId,
+                    "sku_name": sku.skuName,
+                    "requested_target_qty": qty,
+                    "requested_from_date": fromStr,
+                    "requested_to_date": toStr,
+                    "change_type": "new",
+                  };
+            row["requested_target_qty"] ??= row["target_qty"];
+            row["requested_from_date"] ??= row["from_date"];
+            row["requested_to_date"] ??= row["to_date"];
+            row["target_qty"] = qty;
+            row["from_date"] = fromStr;
+            row["to_date"] = toStr;
+            updatedItems.add(row);
+          }
+        }
+      }
+
+      final editorRoleLabel = RoleHelper.hierarchyBadge(widget.editorRole);
+      final editorDisplayName = (widget.editorName ?? '').trim().isNotEmpty
+          ? widget.editorName!.trim()
+          : editorRoleLabel;
+      final remarks = _editRemarksController.text.trim();
+
+      FocusedEditNotificationStore.recordLocalEdit(
+        requestId: widget.managerEditRequestId!,
+        editedByName: editorDisplayName,
+        editedByRole: editorRoleLabel,
+        remarks: remarks,
+        updatedItems: updatedItems,
+      );
+
+      SuccessDialog.show(
+        context,
+        message:
+            "Request ${widget.managerEditRequestId} updated by $editorDisplayName ($editorRoleLabel).\nFSE will be notified of these changes.",
+        onDismiss: () {
+          if (mounted) {
+            Navigator.pop(context, true);
+          }
+        },
+      );
+      return;
     }
 
     setState(() => _isSubmitting = true);
@@ -2345,40 +2578,68 @@ class _FocusedBrandsPreviewScreenState extends State<_FocusedBrandsPreviewScreen
                 color: Colors.white,
                 border: Border(top: BorderSide(color: Colors.grey.shade300)),
               ),
-              child: Row(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.black87,
-                        side: BorderSide(color: Colors.grey.shade400),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      onPressed: _isSubmitting ? null : () => Navigator.pop(context, false),
-                      child: const Text(
-                        "BACK",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    flex: 2,
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF15803D),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      onPressed: _isSubmitting ? null : _confirmAndSubmit,
-                      icon: const Icon(Icons.check_circle_outline, size: 18),
-                      label: const Text(
-                        "CONFIRM & SUBMIT",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5),
+                  if (widget.managerEditRequestId != null) ...[
+                    TextField(
+                      controller: _editRemarksController,
+                      decoration: InputDecoration(
+                        labelText: "Edit Remarks (shown to FSE)",
+                        isDense: true,
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
                       ),
                     ),
+                    const SizedBox(height: 10),
+                  ],
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.black87,
+                            side: BorderSide(color: Colors.grey.shade400),
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed:
+                              _isSubmitting ? null : () => Navigator.pop(context, false),
+                          child: const Text(
+                            "BACK",
+                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: widget.managerEditRequestId != null
+                                ? const Color(0xFF3949AB)
+                                : const Color(0xFF15803D),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onPressed: _isSubmitting ? null : _confirmAndSubmit,
+                          icon: const Icon(Icons.check_circle_outline, size: 18),
+                          label: Text(
+                            widget.managerEditRequestId != null
+                                ? "SAVE CHANGES"
+                                : "CONFIRM & SUBMIT",
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13.5),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),

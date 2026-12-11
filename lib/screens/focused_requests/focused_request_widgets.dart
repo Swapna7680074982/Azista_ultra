@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import '../../constants/app_colors.dart';
 import '../../services/api_services.dart';
 import '../../utilities/common_widgets.dart';
+import '../../utilities/date_formatter.dart';
+import '../../utilities/role_helper.dart';
 import '../../utilities/wavy_app_bar.dart';
 
 Color focusedStatusColor(String status) {
@@ -55,6 +57,11 @@ Widget _buildFocusedSkuDetailsRow(Map<String, dynamic> item) {
 
   final fromDate = formatFocusedDisplayDate(item['from_date'] ?? item['requested_from_date']);
   final toDate = formatFocusedDisplayDate(item['to_date'] ?? item['requested_to_date']);
+  final reqFromDate = formatFocusedDisplayDate(item['requested_from_date']);
+  final reqToDate = formatFocusedDisplayDate(item['requested_to_date']);
+  final datesModified =
+      (reqFromDate != '-' && fromDate != '-' && reqFromDate != fromDate) ||
+          (reqToDate != '-' && toDate != '-' && reqToDate != toDate);
 
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -71,35 +78,59 @@ Widget _buildFocusedSkuDetailsRow(Map<String, dynamic> item) {
       Row(
         children: [
           Expanded(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.date_range, size: 13, color: Colors.grey.shade600),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    "$fromDate to $toDate",
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
-                  ),
+                Row(
+                  children: [
+                    Icon(Icons.date_range, size: 13, color: Colors.grey.shade600),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        "$fromDate to $toDate",
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      ),
+                    ),
+                  ],
                 ),
+                if (datesModified)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2, left: 17),
+                    child: Text(
+                      "Original: $reqFromDate to $reqToDate",
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: Colors.amber.shade900,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: const Color(0xFFDCFCE7),
+              color: requestedQty.toString() != targetQty.toString()
+                  ? Colors.amber.shade50
+                  : const Color(0xFFDCFCE7),
               borderRadius: BorderRadius.circular(6),
+              border: requestedQty.toString() != targetQty.toString()
+                  ? Border.all(color: Colors.amber.shade300)
+                  : null,
             ),
             child: Text(
               oldQty != null
                   ? "Old: $oldQty → Target: $targetQty"
                   : (requestedQty.toString() != targetQty.toString()
-                      ? "Req: $requestedQty → Appr: $targetQty"
+                      ? "Req: $requestedQty → Edited: $targetQty"
                       : "Target: $targetQty"),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
-                color: Color(0xFF15803D),
+                color: requestedQty.toString() != targetQty.toString()
+                    ? Colors.amber.shade900
+                    : const Color(0xFF15803D),
               ),
             ),
           ),
@@ -214,6 +245,300 @@ class FocusedRequestItemTile extends StatelessWidget {
           const SizedBox(height: 5),
           _buildFocusedSkuDetailsRow(item),
         ],
+      ),
+    );
+  }
+}
+
+class FocusedEditInfo {
+  final String editedByName;
+  final String editedByRole;
+  final String? editedAt;
+  final String? remarks;
+  final int changedItemCount;
+
+  const FocusedEditInfo({
+    required this.editedByName,
+    required this.editedByRole,
+    this.editedAt,
+    this.remarks,
+    required this.changedItemCount,
+  });
+}
+
+/// Session-local edit store for Focused Brands UI preview until edit/notification APIs are added.
+class FocusedEditNotificationStore {
+  static final Map<int, Map<String, dynamic>> _localEditsByRequestId = {};
+
+  static void recordLocalEdit({
+    required int requestId,
+    required String editedByName,
+    required String editedByRole,
+    required String remarks,
+    required List<Map<String, dynamic>> updatedItems,
+  }) {
+    _localEditsByRequestId[requestId] = {
+      'edited_by': editedByName,
+      'edited_by_role': editedByRole,
+      'edited_at': DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now()),
+      'edit_remarks': remarks,
+      'items': updatedItems.map((e) => Map<String, dynamic>.from(e)).toList(),
+    };
+  }
+
+  static List<Map<String, dynamic>> applyLocalEditsToRequests(
+    List<Map<String, dynamic>> requests,
+  ) {
+    return requests.map((req) {
+      final reqId = int.tryParse(req['request_id']?.toString() ?? '') ?? 0;
+      final local = _localEditsByRequestId[reqId];
+      if (local == null) return req;
+
+      final merged = Map<String, dynamic>.from(req);
+      // Respect server-provided edited_by when backend later adds it; otherwise apply UI-session edit.
+      final hasServerEdit = (merged['edited_by'] ?? '').toString().trim().isNotEmpty &&
+          merged['edited_by'].toString() != 'null';
+      if (!hasServerEdit) {
+        merged['edited_by'] = local['edited_by'];
+        merged['edited_by_role'] = local['edited_by_role'];
+        merged['edited_at'] = local['edited_at'];
+        merged['edit_remarks'] = local['edit_remarks'];
+        merged['items'] = local['items'];
+      }
+      return merged;
+    }).toList();
+  }
+
+  static int countChangedItems(Map<String, dynamic> req) {
+    final items = req['items'] as List<dynamic>? ?? [];
+    int changed = 0;
+    for (final it in items) {
+      if (it is! Map) continue;
+      final tQty = (it['target_qty'] ?? '').toString();
+      final rQty = (it['requested_target_qty'] ?? tQty).toString();
+      final fDate = (it['from_date'] ?? '').toString();
+      final rFDate = (it['requested_from_date'] ?? fDate).toString();
+      final toDate = (it['to_date'] ?? '').toString();
+      final rToDate = (it['requested_to_date'] ?? toDate).toString();
+      if (tQty != rQty || fDate != rFDate || toDate != rToDate) {
+        changed++;
+      }
+    }
+    return changed;
+  }
+
+  static FocusedEditInfo? extractEditInfo(Map<String, dynamic> req) {
+    final rawEditedBy = req['edited_by'] ?? req['modified_by'] ?? req['last_edited_by'];
+    String editedByName = '';
+    String editedByRole = '';
+
+    if (rawEditedBy is Map) {
+      editedByName = (rawEditedBy['name'] ?? '').toString().trim();
+      editedByRole = (rawEditedBy['role'] ?? rawEditedBy['rolecode'] ?? '').toString().trim();
+    } else if (rawEditedBy != null && rawEditedBy.toString() != 'null') {
+      editedByName = rawEditedBy.toString().trim();
+    }
+
+    if (editedByRole.isEmpty) {
+      editedByRole =
+          (req['edited_by_role'] ?? req['modified_by_role'] ?? '').toString().trim();
+    }
+
+    final changedCount = countChangedItems(req);
+
+    // Fallback: if backend already shows modified qty/dates with reviewed_by
+    if (editedByName.isEmpty && changedCount > 0) {
+      final revBy = (req['reviewed_by'] ?? '').toString().trim();
+      if (revBy.isNotEmpty && revBy != 'null') {
+        editedByName = revBy;
+      } else if (req['approver'] is Map) {
+        editedByName = (req['approver']['name'] ?? '').toString().trim();
+      }
+    }
+
+    if (editedByName.isEmpty) return null;
+
+    final editedAt =
+        (req['edited_at'] ?? req['modified_at'] ?? req['reviewed_at'])?.toString();
+    final editRemarks =
+        (req['edit_remarks'] ?? req['remarks'])?.toString();
+
+    return FocusedEditInfo(
+      editedByName: editedByName,
+      editedByRole: editedByRole,
+      editedAt: editedAt == 'null' ? null : editedAt,
+      remarks: editRemarks == 'null' ? null : editRemarks,
+      changedItemCount: changedCount > 0 ? changedCount : 1,
+    );
+  }
+}
+
+/// Visual strip showing the 4 hierarchy levels: FSE / SO -> ASM -> RSM -> HOD / ADMIN.
+class FocusedHierarchyStrip extends StatelessWidget {
+  final String? currentRole;
+
+  const FocusedHierarchyStrip({super.key, required this.currentRole});
+
+  @override
+  Widget build(BuildContext context) {
+    final activeRank = RoleHelper.hierarchyLevel(currentRole);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEEF2FF),
+        border: Border(bottom: BorderSide(color: Colors.indigo.shade100)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.account_tree_outlined, size: 14, color: Color(0xFF303865)),
+              const SizedBox(width: 5),
+              const Expanded(
+                child: Text(
+                  "APPROVAL & EDIT HIERARCHY",
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF303865),
+                  ),
+                ),
+              ),
+              if (activeRank >= 2)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCFCE7),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    "Can Edit & Approve",
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF15803D),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: List.generate(RoleHelper.focusedHierarchyLevels.length, (idx) {
+                final rank = idx + 1;
+                final label = RoleHelper.focusedHierarchyLevels[idx];
+                final isCurrent = rank == activeRank;
+                final isHigher = rank > 1;
+
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: isCurrent
+                            ? const Color(0xFF303865)
+                            : Colors.white,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: isCurrent
+                              ? const Color(0xFF303865)
+                              : (isHigher ? Colors.indigo.shade200 : Colors.grey.shade300),
+                        ),
+                      ),
+                      child: Text(
+                        "$rank. $label",
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: isCurrent ? FontWeight.bold : FontWeight.w600,
+                          color: isCurrent ? Colors.white : Colors.black87,
+                        ),
+                      ),
+                    ),
+                    if (idx < RoleHelper.focusedHierarchyLevels.length - 1)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Icon(
+                          Icons.arrow_forward_ios,
+                          size: 10,
+                          color: Colors.indigo.shade400,
+                        ),
+                      ),
+                  ],
+                );
+              }),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Banner shown on a request card when a manager in the hierarchy has edited FSE data.
+class FocusedEditedByBanner extends StatelessWidget {
+  final FocusedEditInfo info;
+  final VoidCallback? onTap;
+
+  const FocusedEditedByBanner({
+    super.key,
+    required this.info,
+    this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final roleLabel = info.editedByRole.isNotEmpty
+        ? " (${RoleHelper.hierarchyBadge(info.editedByRole)})"
+        : "";
+    final whenText = (info.editedAt != null && info.editedAt!.isNotEmpty)
+        ? " • ${DateFormatter.formatDateTime(info.editedAt!)}"
+        : "";
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: Colors.amber.shade50,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: Colors.amber.shade400),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.edit_notifications_outlined, size: 16, color: Colors.amber.shade900),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    "Edited by ${info.editedByName.toUpperCase()}$roleLabel",
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.amber.shade900,
+                    ),
+                  ),
+                  Text(
+                    "${info.changedItemCount} item(s) updated$whenText",
+                    style: TextStyle(fontSize: 10.5, color: Colors.brown.shade700),
+                  ),
+                ],
+              ),
+            ),
+            if (onTap != null)
+              Icon(Icons.chevron_right, size: 18, color: Colors.amber.shade900),
+          ],
+        ),
       ),
     );
   }

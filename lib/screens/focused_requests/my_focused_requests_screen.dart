@@ -5,6 +5,7 @@ import '../../constants/app_colors.dart';
 import '../../services/api_services.dart';
 import '../../utilities/common_widgets.dart';
 import '../../utilities/date_formatter.dart';
+import '../../utilities/role_helper.dart';
 import '../../utilities/wavy_app_bar.dart';
 import '../Distribution_networking/outlets/add_focused_brands_screen.dart';
 import 'focused_request_widgets.dart';
@@ -25,6 +26,7 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
   String _selectedStatus = "all";
   DateTime? _selectedDate;
   bool _isLoading = false;
+  bool _hideNotificationBanner = false;
   List<Map<String, dynamic>> _requests = [];
   String _searchQuery = "";
   final TextEditingController _searchController = TextEditingController();
@@ -63,10 +65,11 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
           (res != null && res["data"] is List ? res["data"] as List<dynamic> : []);
 
       setState(() {
-        _requests = rawList
+        final rawTyped = rawList
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
+        _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(rawTyped);
       });
     } catch (e) {
       if (mounted) {
@@ -205,14 +208,284 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
     }
   }
 
+  List<Map<String, dynamic>> get _editedRequests {
+    return _requests
+        .where((r) => FocusedEditNotificationStore.extractEditInfo(r) != null)
+        .toList();
+  }
+
+  void _showNotificationsSheet() {
+    final edited = _editedRequests;
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 10, 10),
+                child: Row(
+                  children: [
+                    Icon(Icons.notifications_active, color: Colors.amber.shade900),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        "Focused Brand Edit Notifications",
+                        style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              if (edited.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.all(28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.notifications_none, size: 42, color: Colors.grey.shade400),
+                      const SizedBox(height: 8),
+                      Text(
+                        "No edits have been made by ASM, RSM or HOD/Admin yet.",
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.all(12),
+                    itemCount: edited.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 10),
+                    itemBuilder: (_, index) {
+                      final req = edited[index];
+                      final info = FocusedEditNotificationStore.extractEditInfo(req)!;
+                      final reqId = req["request_id"]?.toString() ?? "";
+                      final roleTag = info.editedByRole.isNotEmpty
+                          ? " (${RoleHelper.hierarchyBadge(info.editedByRole)})"
+                          : "";
+                      return InkWell(
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _showRequestEditDetailsDialog(req, info);
+                        },
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.amber.shade300),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Request $reqId edited by ${info.editedByName.toUpperCase()}$roleTag",
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.amber.shade900,
+                                ),
+                              ),
+                              if (info.editedAt != null && info.editedAt!.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    DateFormatter.formatDateTime(info.editedAt!),
+                                    style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                                  ),
+                                ),
+                              if (info.remarks != null && info.remarks!.trim().isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text(
+                                    "Note: ${info.remarks}",
+                                    style: const TextStyle(fontSize: 11.5, color: Colors.black87),
+                                  ),
+                                ),
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  "Tap to inspect ${info.changedItemCount} updated item(s)",
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF3949AB),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showRequestEditDetailsDialog(Map<String, dynamic> req, FocusedEditInfo info) {
+    final reqId = req["request_id"]?.toString() ?? "";
+    final roleTag = info.editedByRole.isNotEmpty
+        ? " (${RoleHelper.hierarchyBadge(info.editedByRole)})"
+        : "";
+    final items = (req["items"] as List<dynamic>? ?? []).whereType<Map>().toList();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: Row(
+          children: [
+            Icon(Icons.edit_notifications, color: Colors.amber.shade900),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                "Request $reqId Changes",
+                style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                "Edited By: ${info.editedByName.toUpperCase()}$roleTag",
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              ),
+              if (info.editedAt != null && info.editedAt!.isNotEmpty)
+                Text(
+                  "Edited On: ${DateFormatter.formatDateTime(info.editedAt!)}",
+                  style: TextStyle(fontSize: 11.5, color: Colors.grey.shade700),
+                ),
+              if (info.remarks != null && info.remarks!.trim().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    "Remarks: ${info.remarks}",
+                    style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
+                  ),
+                ),
+              const Divider(height: 16),
+              ...items.map((it) {
+                final outlet = it["outlet_name"]?.toString() ?? "Outlet";
+                final sku = it["sku_name"]?.toString() ?? it["product_name"]?.toString() ?? "Product";
+                final tQty = (it["target_qty"] ?? 0).toString();
+                final rQty = (it["requested_target_qty"] ?? tQty).toString();
+                final fDate = formatFocusedDisplayDate(it["from_date"]);
+                final toDate = formatFocusedDisplayDate(it["to_date"]);
+                final rfDate = formatFocusedDisplayDate(it["requested_from_date"]);
+                final rtoDate = formatFocusedDisplayDate(it["requested_to_date"]);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        "$outlet • $sku",
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        rQty != tQty ? "Qty: $rQty → $tQty" : "Qty: $tQty",
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: rQty != tQty ? FontWeight.bold : FontWeight.normal,
+                          color: rQty != tQty ? Colors.amber.shade900 : Colors.black87,
+                        ),
+                      ),
+                      Text(
+                        (rfDate != '-' && (rfDate != fDate || rtoDate != toDate))
+                            ? "Dates: $rfDate - $rtoDate → $fDate - $toDate"
+                            : "Dates: $fDate to $toDate",
+                        style: TextStyle(fontSize: 11, color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text("OK"),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredRequests;
+    final editedList = _editedRequests;
 
     return Scaffold(
       appBar: WavyAppBar(
         title: "MY FOCUSED REQUESTS",
         actions: [
+          Stack(
+            alignment: Alignment.center,
+            children: [
+              IconButton(
+                tooltip: "Edit Notifications",
+                icon: const Icon(Icons.notifications_outlined, color: Colors.white),
+                onPressed: _showNotificationsSheet,
+              ),
+              if (editedList.isNotEmpty)
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: const BoxDecoration(
+                      color: Colors.amber,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Text(
+                      "${editedList.length}",
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.black,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           IconButton(
             tooltip: "Refresh Requests",
             icon: const Icon(Icons.sync, color: Colors.white),
@@ -226,6 +499,8 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
         child: Column(
           children: [
             _buildFilterTabs(),
+            if (editedList.isNotEmpty && !_hideNotificationBanner)
+              _buildNotificationBanner(editedList),
             _buildCalendarFilterBar(),
             _buildSearchBar(),
             Expanded(
@@ -252,6 +527,50 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
                               itemBuilder: (context, index) => _buildRequestCard(filtered[index]),
                             ),
                     ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNotificationBanner(List<Map<String, dynamic>> editedList) {
+    final firstInfo = FocusedEditNotificationStore.extractEditInfo(editedList.first);
+    final whoText = firstInfo == null
+        ? "a manager"
+        : "${firstInfo.editedByName.toUpperCase()}${firstInfo.editedByRole.isNotEmpty ? ' (${RoleHelper.hierarchyBadge(firstInfo.editedByRole)})' : ''}";
+
+    return InkWell(
+      onTap: _showNotificationsSheet,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: Colors.amber.shade50,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.amber.shade400),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.notifications_active, size: 18, color: Colors.amber.shade900),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                editedList.length == 1
+                    ? "Your uploaded request was edited by $whoText. Tap to view."
+                    : "${editedList.length} requests edited (latest by $whoText). Tap to view.",
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.amber.shade900,
+                ),
+              ),
+            ),
+            IconButton(
+              constraints: const BoxConstraints(),
+              padding: EdgeInsets.zero,
+              icon: Icon(Icons.close, size: 16, color: Colors.amber.shade900),
+              onPressed: () => setState(() => _hideNotificationBanner = true),
             ),
           ],
         ),
@@ -399,6 +718,7 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
     final statusBg = focusedStatusBgColor(status);
     final isPending = status.toLowerCase() == "pending";
     final isRejected = status.toLowerCase() == "rejected";
+    final editInfo = FocusedEditNotificationStore.extractEditInfo(req);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -469,6 +789,11 @@ class _MyFocusedRequestsScreenState extends State<MyFocusedRequestsScreen> {
               ),
             const Divider(height: 16),
             FocusedRequestOutletGroups(items: items),
+            if (editInfo != null)
+              FocusedEditedByBanner(
+                info: editInfo,
+                onTap: () => _showRequestEditDetailsDialog(req, editInfo),
+              ),
             if (isPending && requestId > 0) ...[
               const SizedBox(height: 4),
               SizedBox(

@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../../constants/app_colors.dart';
+import '../../permissions/SessionManager.dart';
 import '../../services/api_services.dart';
 import '../../utilities/common_widgets.dart';
 import '../../utilities/date_formatter.dart';
+import '../../utilities/role_helper.dart';
 import '../../utilities/wavy_app_bar.dart';
+import '../Distribution_networking/outlets/add_focused_brands_screen.dart';
 import 'focused_request_widgets.dart';
 
 class FocusedBrandRequestsScreen extends StatefulWidget {
@@ -21,36 +23,14 @@ class FocusedBrandRequestsScreen extends StatefulWidget {
   State<FocusedBrandRequestsScreen> createState() => _FocusedBrandRequestsScreenState();
 }
 
-class _EditableReviewItem {
-  final int itemId;
-  final String outletName;
-  final String productName;
-  final String skuName;
-  final TextEditingController targetController;
-  DateTime fromDate;
-  DateTime toDate;
-
-  _EditableReviewItem({
-    required this.itemId,
-    required this.outletName,
-    required this.productName,
-    required this.skuName,
-    required int initialTarget,
-    required this.fromDate,
-    required this.toDate,
-  }) : targetController = TextEditingController(text: initialTarget.toString());
-
-  void dispose() {
-    targetController.dispose();
-  }
-}
-
 class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen> {
   String _selectedStatus = "pending";
   bool _isLoading = false;
   List<Map<String, dynamic>> _requests = [];
   String _searchQuery = "";
   String? _resolvedType;
+  String _currentUserName = "";
+  String _currentUserRole = "";
   final TextEditingController _searchController = TextEditingController();
 
   final List<String> _statusFilters = ["pending", "approved", "rejected", "cancelled"];
@@ -73,7 +53,18 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
         _statusFilters.contains(widget.initialStatus!.toLowerCase())) {
       _selectedStatus = widget.initialStatus!.toLowerCase();
     }
+    _loadUserMeta();
     _fetchRequests();
+  }
+
+  Future<void> _loadUserMeta() async {
+    final name = await SessionManager.getUserName();
+    final role = await SessionManager.getUserRole();
+    if (!mounted) return;
+    setState(() {
+      _currentUserName = name;
+      _currentUserRole = role;
+    });
   }
 
   @override
@@ -129,7 +120,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
 
       if (!mounted) return;
       setState(() {
-        _requests = list;
+        _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(list);
       });
     } catch (e) {
       if (mounted) {
@@ -163,6 +154,39 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     }).toList();
   }
 
+  Future<void> _openFullEditForRequest(Map<String, dynamic> req) async {
+    final requestId = int.tryParse(req["request_id"]?.toString() ?? "") ?? 0;
+    if (requestId <= 0) return;
+
+    final reqBy = req["requested_by"] is Map ? req["requested_by"] as Map : null;
+    final fseUserId = int.tryParse(reqBy?["user_id"]?.toString() ?? "");
+    final fseName = reqBy?["name"]?.toString() ?? "FSE";
+    final items = (req["items"] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddFocusedBrandsScreen(
+          initialRequestItems: items,
+          managerEditRequestId: requestId,
+          targetFseUserId: fseUserId,
+          targetFseName: fseName,
+          editorName: _currentUserName,
+          editorRole: _currentUserRole,
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      setState(() {
+        _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(_requests);
+      });
+    }
+  }
+
   void _showReviewDialog(Map<String, dynamic> req, String action) async {
     final res = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -170,6 +194,8 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
       builder: (_) => _ReviewFocusedRequestDialog(
         req: req,
         action: action,
+        editorName: _currentUserName,
+        editorRole: _currentUserRole,
         apiDateFormat: _apiDateFormat,
         displayDateFormat: _displayDateFormat,
       ),
@@ -178,16 +204,28 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     if (res == null || !mounted) return;
 
     final isApprove = action == "approve";
+    final isEdit = action == "edit";
     if (res["status"] == true || res["status_code"] == 200) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            res["message"]?.toString() ?? "Request ${action}d successfully",
+            res["message"]?.toString() ??
+                (isEdit
+                    ? "Focused data updated successfully"
+                    : "Request ${action}d successfully"),
           ),
-          backgroundColor: isApprove ? Colors.green.shade700 : Colors.red.shade700,
+          backgroundColor: isEdit
+              ? const Color(0xFF3949AB)
+              : (isApprove ? Colors.green.shade700 : Colors.red.shade700),
         ),
       );
-      _fetchRequests();
+      if (res["local_edit"] == true) {
+        setState(() {
+          _requests = FocusedEditNotificationStore.applyLocalEditsToRequests(_requests);
+        });
+      } else {
+        _fetchRequests();
+      }
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -220,6 +258,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
         bottom: true,
         child: Column(
           children: [
+            FocusedHierarchyStrip(currentRole: _currentUserRole),
             _buildFilterTabs(),
             _buildSearchBar(),
             Expanded(
@@ -346,6 +385,9 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
     final statusColor = focusedStatusColor(status);
     final statusBg = focusedStatusBgColor(status);
     final isPending = status.toLowerCase() == "pending";
+    final isApproved = status.toLowerCase() == "approved";
+    final canEditHierarchy = RoleHelper.canEditFocusedBrands(_currentUserRole);
+    final editInfo = FocusedEditNotificationStore.extractEditInfo(req);
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -420,8 +462,9 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
               ),
             const Divider(height: 16),
             FocusedRequestOutletGroups(items: items),
-            if (isPending && requestId > 0) ...[
-              const SizedBox(height: 6),
+            if (editInfo != null) FocusedEditedByBanner(info: editInfo),
+            if (isPending && requestId > 0 && canEditHierarchy) ...[
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
@@ -433,14 +476,31 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                       onPressed: () => _showReviewDialog(req, "reject"),
-                      icon: const Icon(Icons.close, size: 17),
+                      icon: const Icon(Icons.close, size: 16),
                       label: const Text(
                         "REJECT",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFF3949AB),
+                        side: const BorderSide(color: Color(0xFF3949AB)),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                      onPressed: () => _openFullEditForRequest(req),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text(
+                        "EDIT",
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
@@ -450,14 +510,33 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                       ),
                       onPressed: () => _showReviewDialog(req, "approve"),
-                      icon: const Icon(Icons.check, size: 17),
+                      icon: const Icon(Icons.check, size: 16),
                       label: const Text(
                         "APPROVE",
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5),
                       ),
                     ),
                   ),
                 ],
+              ),
+            ] else if (isApproved && requestId > 0 && canEditHierarchy) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF3949AB),
+                    side: const BorderSide(color: Color(0xFF3949AB)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () => _openFullEditForRequest(req),
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  label: const Text(
+                    "EDIT FOCUSED DATA",
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                  ),
+                ),
               ),
             ],
           ],
@@ -470,12 +549,16 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
 class _ReviewFocusedRequestDialog extends StatefulWidget {
   final Map<String, dynamic> req;
   final String action;
+  final String editorName;
+  final String editorRole;
   final DateFormat apiDateFormat;
   final DateFormat displayDateFormat;
 
   const _ReviewFocusedRequestDialog({
     required this.req,
     required this.action,
+    required this.editorName,
+    required this.editorRole,
     required this.apiDateFormat,
     required this.displayDateFormat,
   });
@@ -488,8 +571,8 @@ class _ReviewFocusedRequestDialogState extends State<_ReviewFocusedRequestDialog
   late final int _requestId;
   late final bool _isApprove;
   late final String _reqByName;
+  late final List<Map<String, dynamic>> _items;
   late final TextEditingController _remarksController;
-  final List<_EditableReviewItem> _editableItems = [];
   bool _isSubmitting = false;
 
   @override
@@ -498,34 +581,12 @@ class _ReviewFocusedRequestDialogState extends State<_ReviewFocusedRequestDialog
     _requestId = int.tryParse(widget.req["request_id"]?.toString() ?? "0") ?? 0;
     _isApprove = widget.action == "approve";
     final reqBy = widget.req["requested_by"] is Map ? widget.req["requested_by"] as Map : null;
-    _reqByName = reqBy?["name"]?.toString() ?? "SO";
+    _reqByName = reqBy?["name"]?.toString() ?? "FSE";
 
-    final rawItems = widget.req["items"] as List<dynamic>? ?? [];
-    for (final it in rawItems) {
-      if (it is! Map) continue;
-      final itemId = int.tryParse(it["item_id"]?.toString() ?? "");
-      if (itemId == null) continue;
-      final qty = int.tryParse(
-            (it["target_qty"] ?? it["requested_target_qty"] ?? "0").toString(),
-          ) ??
-          0;
-      final fromDt =
-          DateTime.tryParse((it["from_date"] ?? it["requested_from_date"] ?? "").toString()) ??
-              DateTime.now();
-      final toDt =
-          DateTime.tryParse((it["to_date"] ?? it["requested_to_date"] ?? "").toString()) ??
-              DateTime(DateTime.now().year, DateTime.now().month + 1, 0);
-
-      _editableItems.add(_EditableReviewItem(
-        itemId: itemId,
-        outletName: it["outlet_name"]?.toString() ?? "Outlet ${it["outlet_id"]}",
-        productName: it["product_name"]?.toString() ?? "Product",
-        skuName: it["sku_name"]?.toString() ?? "SKU",
-        initialTarget: qty,
-        fromDate: fromDt,
-        toDate: toDt,
-      ));
-    }
+    _items = (widget.req["items"] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     _remarksController = TextEditingController(
       text: _isApprove ? "Approved" : "",
@@ -535,30 +596,7 @@ class _ReviewFocusedRequestDialogState extends State<_ReviewFocusedRequestDialog
   @override
   void dispose() {
     _remarksController.dispose();
-    for (final item in _editableItems) {
-      item.dispose();
-    }
     super.dispose();
-  }
-
-  Future<void> _pickDate(_EditableReviewItem item, bool isFrom) async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: isFrom ? item.fromDate : item.toDate,
-      firstDate: DateTime(2024, 1, 1),
-      lastDate: DateTime(2030, 12, 31),
-    );
-    if (picked != null && mounted) {
-      setState(() {
-        if (isFrom) {
-          item.fromDate = picked;
-          if (item.toDate.isBefore(picked)) item.toDate = picked;
-        } else {
-          item.toDate = picked;
-          if (picked.isBefore(item.fromDate)) item.fromDate = picked;
-        }
-      });
-    }
   }
 
   Future<void> _submit() async {
@@ -571,23 +609,25 @@ class _ReviewFocusedRequestDialogState extends State<_ReviewFocusedRequestDialog
     }
 
     List<Map<String, dynamic>>? itemsPayload;
-    if (_isApprove && _editableItems.isNotEmpty) {
+    if (_isApprove && _items.isNotEmpty) {
       itemsPayload = [];
-      for (final item in _editableItems) {
-        final qty = int.tryParse(item.targetController.text.trim()) ?? 0;
-        if (qty <= 0) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text("Enter valid Qty (> 0) for ${item.skuName}")),
-          );
-          return;
-        }
+      for (final it in _items) {
+        final itemId = int.tryParse(it["item_id"]?.toString() ?? "");
+        if (itemId == null) continue;
+        final qty = int.tryParse(
+              (it["target_qty"] ?? it["requested_target_qty"] ?? "0").toString(),
+            ) ??
+            0;
+        final fromStr = (it["from_date"] ?? it["requested_from_date"] ?? "").toString();
+        final toStr = (it["to_date"] ?? it["requested_to_date"] ?? "").toString();
         itemsPayload.add({
-          "item_id": item.itemId,
+          "item_id": itemId,
           "target_qty": qty,
-          "from_date": widget.apiDateFormat.format(item.fromDate),
-          "to_date": widget.apiDateFormat.format(item.toDate),
+          "from_date": fromStr,
+          "to_date": toStr,
         });
       }
+      if (itemsPayload.isEmpty) itemsPayload = null;
     }
 
     setState(() => _isSubmitting = true);
@@ -645,120 +685,13 @@ class _ReviewFocusedRequestDialogState extends State<_ReviewFocusedRequestDialog
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
               ),
               const SizedBox(height: 10),
-              if (_isApprove && _editableItems.isNotEmpty) ...[
+              if (_isApprove && _items.isNotEmpty) ...[
                 const Text(
-                  "Review / Adjust Targets & Dates:",
+                  "Request Summary:",
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
-                ..._editableItems.map((item) {
-                  return Container(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.shade50,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.grey.shade300),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          "${item.outletName} • ${item.productName}",
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        Text(
-                          item.skuName,
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF1B5E20),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            SizedBox(
-                              width: 64,
-                              child: TextField(
-                                controller: item.targetController,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                                decoration: InputDecoration(
-                                  labelText: "Qty",
-                                  labelStyle: const TextStyle(fontSize: 10.5),
-                                  isDense: true,
-                                  contentPadding:
-                                      const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                ),
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: InkWell(
-                                onTap: () => _pickDate(item, true),
-                                child: InputDecorator(
-                                  decoration: InputDecoration(
-                                    labelText: "From",
-                                    labelStyle: const TextStyle(fontSize: 10.5),
-                                    isDense: true,
-                                    contentPadding:
-                                        const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      widget.displayDateFormat.format(item.fromDate),
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: InkWell(
-                                onTap: () => _pickDate(item, false),
-                                child: InputDecorator(
-                                  decoration: InputDecoration(
-                                    labelText: "To",
-                                    labelStyle: const TextStyle(fontSize: 10.5),
-                                    isDense: true,
-                                    contentPadding:
-                                        const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    alignment: Alignment.centerLeft,
-                                    child: Text(
-                                      widget.displayDateFormat.format(item.toDate),
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                }),
+                FocusedRequestOutletGroups(items: _items),
                 const SizedBox(height: 6),
               ],
               Text(

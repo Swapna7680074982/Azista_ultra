@@ -14,7 +14,11 @@ class AppStateProvider extends ChangeNotifier {
   void setUserRole(String? role) {
     if (role != null) {
       final norm = role.trim().toUpperCase();
-      if (norm == 'ASM' || norm == 'AM' || norm.contains('AREA')) {
+      if (norm == 'HOD' || norm.contains('HOD') || norm.contains('HEAD')) {
+        userRole = 'HOD';
+      } else if (norm == 'ADMIN' || norm.contains('ADMIN')) {
+        userRole = 'ADMIN';
+      } else if (norm == 'ASM' || norm == 'AM' || norm.contains('AREA')) {
         userRole = 'ASM';
       } else if (norm == 'RSM' || norm == 'RM' || norm.contains('REGION')) {
         userRole = 'RSM';
@@ -33,7 +37,14 @@ class AppStateProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  bool get isManager => userRole == 'RSM' || userRole == 'RM' || userRole == 'ASM' || userRole == 'AM' || userRole == 'ADMIN';
+  bool get isManager =>
+      userRole == 'RSM' ||
+      userRole == 'RM' ||
+      userRole == 'ASM' ||
+      userRole == 'AM' ||
+      userRole == 'HOD' ||
+      userRole == 'ADMIN';
+  bool get isHODOrAdmin => userRole == 'HOD' || userRole == 'ADMIN';
   bool get isRM => userRole == 'RSM' || userRole == 'RM';
   bool get isAM => userRole == 'ASM' || userRole == 'AM';
 
