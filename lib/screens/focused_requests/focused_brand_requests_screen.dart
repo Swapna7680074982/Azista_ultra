@@ -34,9 +34,16 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
   String? _resolvedType;
   String _currentUserName = "";
   String _currentUserRole = "";
+  int _currentUserId = 0;
   final TextEditingController _searchController = TextEditingController();
 
-  final List<String> _statusFilters = ["pending", "approved", "rejected", "cancelled"];
+  final List<String> _statusFilters = [
+    "pending",
+    "direct",
+    "approved",
+    "rejected",
+    "cancelled",
+  ];
   final List<String> _candidateManagerTypes = const [
     "approvals",
     "team",
@@ -63,10 +70,13 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
   Future<void> _loadUserMeta() async {
     final name = await SessionManager.getUserName();
     final role = await SessionManager.getUserRole();
+    final info = await SessionManager.getUserInfo();
+    final uid = int.tryParse(info?['user_id']?.toString() ?? '') ?? 0;
     if (!mounted) return;
     setState(() {
       _currentUserName = name;
       _currentUserRole = role;
+      _currentUserId = uid;
     });
   }
 
@@ -91,17 +101,23 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
   Future<void> _fetchRequests() async {
     setState(() => _isLoading = true);
     try {
-      var res = await ApiServices.getFocusedRequests(
-        type: _resolvedType,
-        status: _selectedStatus,
-        page: 1,
-        limit: 50,
-      );
+      var res = _selectedStatus == "direct"
+          ? await ApiServices.getFocusedRequests(
+              type: "direct",
+              page: 1,
+              limit: 50,
+            )
+          : await ApiServices.getFocusedRequests(
+              type: _resolvedType,
+              status: _selectedStatus,
+              page: 1,
+              limit: 50,
+            );
 
       var list = _extractRequests(res);
 
       // Fallback if backend defaults omitted 'type' to 'mine' instead of manager approvals
-      if (list.isEmpty && _resolvedType == null) {
+      if (_selectedStatus != "direct" && list.isEmpty && _resolvedType == null) {
         for (final candidateType in _candidateManagerTypes) {
           if (!mounted) return;
           final probeRes = await ApiServices.getFocusedRequests(
@@ -163,7 +179,14 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
         final oId = (it["outlet_id"] ?? "").toString().toLowerCase();
         final pName = (it["product_name"] ?? "").toString().toLowerCase();
         final sName = (it["sku_name"] ?? "").toString().toLowerCase();
-        return oName.contains(q) || oId.contains(q) || pName.contains(q) || sName.contains(q);
+        final assignId = (it["assign_id"] ?? "").toString().toLowerCase();
+        final desc = (it["description"] ?? "").toString().toLowerCase();
+        return oName.contains(q) ||
+            oId.contains(q) ||
+            pName.contains(q) ||
+            sName.contains(q) ||
+            assignId.contains(q) ||
+            desc.contains(q);
       });
       return reqId.contains(q) || reqBy.contains(q) || itemMatch;
     }).toList();
@@ -407,10 +430,15 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
   Widget _buildManagerRequestCard(Map<String, dynamic> req, String effectiveRole) {
     final requestId = int.tryParse(req["request_id"]?.toString() ?? "") ?? 0;
     final status = (req["status"] ?? "pending").toString();
+    final isDirect =
+        (req["type"] ?? "").toString().toLowerCase() == "direct" || requestId <= 0;
     final createdAt = (req["created_at"] ?? "").toString();
     final reqBy = req["requested_by"] is Map ? req["requested_by"] as Map : null;
+    final reqByUserId = int.tryParse(reqBy?["user_id"]?.toString() ?? "") ?? 0;
     final reqByName = reqBy?["name"]?.toString() ?? "Unknown SO";
     final reqByRole = reqBy?["role"]?.toString() ?? "";
+    final approver = req["approver"] is Map ? req["approver"] as Map : null;
+    final approverName = approver?["name"]?.toString() ?? "";
     final reviewedBy = req["reviewed_by"]?.toString();
     final reviewedAt = req["reviewed_at"]?.toString();
     final remarks = req["remarks"]?.toString();
@@ -421,8 +449,14 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
 
     final statusColor = focusedStatusColor(status);
     final statusBg = focusedStatusBgColor(status);
-    final isPending = status.toLowerCase() == "pending";
+    final isPending = !isDirect && status.toLowerCase() == "pending";
     final canEditHierarchy = RoleHelper.canEditFocusedBrands(effectiveRole);
+    final isOwnRequest =
+        _currentUserId > 0 && reqByUserId > 0 && _currentUserId == reqByUserId;
+    final canReviewThisRequest = canEditHierarchy &&
+        !isOwnRequest &&
+        RoleHelper.hierarchyLevel(effectiveRole) >
+            RoleHelper.hierarchyLevel(reqByRole);
     final editInfo = FocusedEditNotificationStore.extractEditInfo(req);
 
     return Card(
@@ -439,11 +473,13 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
               children: [
                 Expanded(
                   child: Text(
-                    "Request $requestId  •  ${items.length} Item(s)",
+                    isDirect
+                        ? "Direct Approval  •  ${items.length} Item(s)"
+                        : "Request $requestId  •  ${items.length} Item(s)",
                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                   ),
                 ),
-                if (requestId > 0)
+                if (!isDirect && requestId > 0) ...[
                   InkWell(
                     onTap: () => showFocusedRequestHistorySheet(
                       context,
@@ -469,7 +505,29 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                       ),
                     ),
                   ),
-                const SizedBox(width: 6),
+                  const SizedBox(width: 6),
+                ],
+                if (isDirect) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: focusedStatusBgColor('direct'),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: focusedStatusColor('direct').withValues(alpha: 0.4),
+                      ),
+                    ),
+                    child: Text(
+                      "DIRECT",
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: focusedStatusColor('direct'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                ],
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                   decoration: BoxDecoration(
@@ -490,7 +548,9 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
             ),
             const SizedBox(height: 6),
             Text(
-              "Requested by: $reqByName${reqByRole.isNotEmpty ? ' ($reqByRole)' : ''}",
+              isDirect
+                  ? "Direct by: $reqByName${reqByRole.isNotEmpty ? ' ($reqByRole)' : ''}"
+                  : "Requested by: $reqByName${reqByRole.isNotEmpty ? ' ($reqByRole)' : ''}",
               style: const TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w600,
@@ -501,11 +561,16 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
-                  "Submitted: ${DateFormatter.formatDateTime(createdAt)}",
+                  isDirect
+                      ? "Direct Saved: ${DateFormatter.formatDateTime(createdAt)}"
+                      : "Submitted: ${DateFormatter.formatDateTime(createdAt)}",
                   style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                 ),
               ),
-            if (reviewedBy != null && reviewedBy.isNotEmpty && reviewedBy != 'null')
+            if (!isDirect &&
+                reviewedBy != null &&
+                reviewedBy.isNotEmpty &&
+                reviewedBy != 'null')
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
@@ -537,7 +602,7 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                         )
                     : null,
               ),
-            if (isPending && requestId > 0 && canEditHierarchy) ...[
+            if (isPending && requestId > 0 && canReviewThisRequest) ...[
               const SizedBox(height: 8),
               Row(
                 children: [
@@ -592,6 +657,33 @@ class _FocusedBrandRequestsScreenState extends State<FocusedBrandRequestsScreen>
                     ),
                   ),
                 ],
+              ),
+            ] else if (isPending && approverName.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.orange.shade200),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.hourglass_top, size: 15, color: Colors.orange.shade800),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        "Pending approval with $approverName",
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ],

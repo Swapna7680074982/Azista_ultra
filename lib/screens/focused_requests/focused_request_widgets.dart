@@ -12,6 +12,8 @@ Color focusedStatusColor(String status) {
   switch (status.toLowerCase()) {
     case 'approved':
       return Colors.green.shade700;
+    case 'direct':
+      return const Color(0xFF0284C7);
     case 'rejected':
       return Colors.red.shade700;
     case 'cancelled':
@@ -26,6 +28,8 @@ Color focusedStatusBgColor(String status) {
   switch (status.toLowerCase()) {
     case 'approved':
       return Colors.green.shade50;
+    case 'direct':
+      return const Color(0xFFE0F2FE);
     case 'rejected':
       return Colors.red.shade50;
     case 'cancelled':
@@ -62,6 +66,9 @@ Widget _buildFocusedSkuDetailsRow(Map<String, dynamic> item) {
   final datesModified =
       (reqFromDate != '-' && fromDate != '-' && reqFromDate != fromDate) ||
           (reqToDate != '-' && toDate != '-' && reqToDate != toDate);
+  final qtyModified = requestedQty.toString() != targetQty.toString() ||
+      (oldQty != null && oldQty.toString() != targetQty.toString());
+  final description = (item['description'] ?? '').toString().trim();
 
   return Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,13 +118,9 @@ Widget _buildFocusedSkuDetailsRow(Map<String, dynamic> item) {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: requestedQty.toString() != targetQty.toString()
-                  ? Colors.amber.shade50
-                  : const Color(0xFFDCFCE7),
+              color: qtyModified ? Colors.amber.shade50 : const Color(0xFFDCFCE7),
               borderRadius: BorderRadius.circular(6),
-              border: requestedQty.toString() != targetQty.toString()
-                  ? Border.all(color: Colors.amber.shade300)
-                  : null,
+              border: qtyModified ? Border.all(color: Colors.amber.shade300) : null,
             ),
             child: Text(
               oldQty != null
@@ -128,14 +131,24 @@ Widget _buildFocusedSkuDetailsRow(Map<String, dynamic> item) {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
-                color: requestedQty.toString() != targetQty.toString()
-                    ? Colors.amber.shade900
-                    : const Color(0xFF15803D),
+                color: qtyModified ? Colors.amber.shade900 : const Color(0xFF15803D),
               ),
             ),
           ),
         ],
       ),
+      if (description.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            description,
+            style: TextStyle(
+              fontSize: 10.5,
+              color: Colors.blueGrey.shade700,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ),
     ],
   );
 }
@@ -723,7 +736,9 @@ class FocusedEditedByBanner extends StatelessWidget {
 
 Future<void> showFocusedRequestHistorySheet(
   BuildContext context, {
-  required int requestId,
+  int? requestId,
+  int? outletId,
+  String? outletName,
 }) {
   return showModalBottomSheet(
     context: context,
@@ -732,14 +747,25 @@ Future<void> showFocusedRequestHistorySheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
     ),
-    builder: (_) => FocusedRequestHistorySheet(requestId: requestId),
+    builder: (_) => FocusedRequestHistorySheet(
+      requestId: requestId,
+      outletId: outletId,
+      outletName: outletName,
+    ),
   );
 }
 
 class FocusedRequestHistorySheet extends StatefulWidget {
-  final int requestId;
+  final int? requestId;
+  final int? outletId;
+  final String? outletName;
 
-  const FocusedRequestHistorySheet({super.key, required this.requestId});
+  const FocusedRequestHistorySheet({
+    super.key,
+    this.requestId,
+    this.outletId,
+    this.outletName,
+  });
 
   @override
   State<FocusedRequestHistorySheet> createState() =>
@@ -765,6 +791,7 @@ class _FocusedRequestHistorySheetState
     });
     final res = await ApiServices.getFocusedRequestHistory(
       requestId: widget.requestId,
+      outletId: widget.outletId,
     );
     if (!mounted) return;
     if (res != null &&
@@ -837,7 +864,9 @@ class _FocusedRequestHistorySheetState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      "Request ${widget.requestId} History",
+                      (widget.requestId != null && widget.requestId! > 0)
+                          ? "Request ${widget.requestId} History"
+                          : "${(widget.outletName ?? 'Outlet ${widget.outletId ?? ''}').toUpperCase()} History",
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -916,6 +945,35 @@ class _FocusedRequestHistorySheetState
       (ev) => (ev['changes'] as List<dynamic>? ?? []).isNotEmpty,
     );
 
+    if (req.isEmpty && timeline.isEmpty && changes.isEmpty && savedChanges.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.history_toggle_off, size: 44, color: Colors.grey.shade400),
+              const SizedBox(height: 10),
+              const Text(
+                "No history records available",
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.black87,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                "Timeline and change history will appear here once available.",
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return SingleChildScrollView(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -938,7 +996,9 @@ class _FocusedRequestHistorySheetState
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        "Request ${req['request_id'] ?? widget.requestId} • ${req['item_count'] ?? 0} Item(s)",
+                        (req['request_id'] ?? widget.requestId) != null
+                            ? "Request ${req['request_id'] ?? widget.requestId} • ${req['item_count'] ?? 0} Item(s)"
+                            : "${(widget.outletName ?? 'Direct Approval').toUpperCase()} • ${req['item_count'] ?? 0} Item(s)",
                         style: const TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.bold,

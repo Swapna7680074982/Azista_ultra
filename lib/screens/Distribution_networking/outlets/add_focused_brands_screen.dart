@@ -388,12 +388,15 @@ class _AddFocusedBrandsScreenState extends State<AddFocusedBrandsScreen> {
         }
       }
 
-      final res = await ApiServices.getUserOutlets(routeId: widget.initialRouteId);
-      if (res != null && res['data'] is List) {
-        for (final item in (res['data'] as List)) {
-          if (item is Map) {
-            final o = Outlet.fromJson(Map<String, dynamic>.from(item));
-            if (o.id.isNotEmpty) mergedById.putIfAbsent(o.id, () => o);
+      Map<String, dynamic>? res;
+      if (widget.initialRouteId != null || widget.managerEditRequestId == null) {
+        res = await ApiServices.getUserOutlets(routeId: widget.initialRouteId);
+        if (res != null && res['data'] is List) {
+          for (final item in (res['data'] as List)) {
+            if (item is Map) {
+              final o = Outlet.fromJson(Map<String, dynamic>.from(item));
+              if (o.id.isNotEmpty) mergedById.putIfAbsent(o.id, () => o);
+            }
           }
         }
       }

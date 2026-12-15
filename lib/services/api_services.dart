@@ -2633,13 +2633,19 @@ class ApiServices {
     );
   }
 
-  /// Focused Request History (timeline, field changes, and saved changes)
+  /// Focused Request History (by request_id or outlet_id)
   static Future<Map<String, dynamic>?> getFocusedRequestHistory({
-    required int requestId,
+    int? requestId,
+    int? outletId,
   }) {
+    final body = <String, dynamic>{
+      if (requestId != null && requestId > 0) "request_id": requestId,
+      if ((requestId == null || requestId <= 0) && outletId != null && outletId > 0)
+        "outlet_id": outletId,
+    };
     return _postFocusedJson(
       url: AppUrls.focusedHistory,
-      body: {"request_id": requestId},
+      body: body,
       logTag: "Focused Request History",
     );
   }
