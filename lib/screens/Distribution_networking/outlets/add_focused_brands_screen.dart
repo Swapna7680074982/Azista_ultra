@@ -1169,12 +1169,6 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
     return count;
   }
 
-  bool _hasChangesForOutlet(String outletId) {
-    final list = _groupsByOutletId[outletId];
-    if (list == null) return false;
-    return list.any((g) => g.hasAnyChanges);
-  }
-
   Future<Map<String, _SkuAssignmentItem>> _fetchPrefillForOutlet(Outlet outlet) async {
     final existing = widget.existingAssignmentsByOutlet[outlet.id];
     final Map<String, _SkuAssignmentItem> map = {};
@@ -1406,53 +1400,75 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
     }
   }
 
+  bool _validateOutletAt(int index) {
+    final outlet = widget.outlets[index];
+    final outletGroups = _groupsByOutletId[outlet.id] ?? [];
+
+    for (final g in outletGroups) {
+      if (!g.hasAnyChanges) continue;
+
+      for (final s in g.skus) {
+        if (!s.isSelected) continue;
+        if (s.fromDate == null) {
+          setState(() => _activeOutletIndex = index);
+          _showError("${outlet.name}: Select From Date for ${s.skuName}.");
+          return false;
+        }
+        if (s.toDate == null) {
+          setState(() => _activeOutletIndex = index);
+          _showError("${outlet.name}: Select To Date for ${s.skuName}.");
+          return false;
+        }
+        if (s.toDate!.isBefore(s.fromDate!)) {
+          setState(() => _activeOutletIndex = index);
+          _showError(
+              "${outlet.name}: To Date cannot be before From Date for ${s.skuName}.");
+          return false;
+        }
+        final targetQty = int.tryParse(s.targetController.text.trim()) ?? 0;
+        if (targetQty <= 0) {
+          setState(() => _activeOutletIndex = index);
+          _showError("${outlet.name}: Enter Target Qty (> 0) for ${s.skuName}.");
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  void _onSaveAndNextPressed() {
+    if (!_validateOutletAt(_activeOutletIndex)) return;
+
+    if (_isMultiOutlet && _activeOutletIndex < widget.outlets.length - 1) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      setState(() => _activeOutletIndex++);
+      return;
+    }
+
+    _validateAndFinish(openPreviewImmediately: false);
+  }
+
   bool _validateAndFinish({required bool openPreviewImmediately}) {
     final Map<String, List<_ProductAssignmentGroup>> resultMap = {};
     int totalChanges = 0;
 
     for (int i = 0; i < widget.outlets.length; i++) {
+      if (!_validateOutletAt(i)) {
+        return false;
+      }
+
       final outlet = widget.outlets[i];
       final outletGroups = _groupsByOutletId[outlet.id] ?? [];
       final List<_ProductAssignmentGroup> changedGroups = [];
 
       for (final g in outletGroups) {
         if (!g.hasAnyChanges) continue;
-
         for (final s in g.skus) {
-          if (s.isSelected) {
-            totalChanges++;
-            if (s.fromDate == null) {
-              setState(() => _activeOutletIndex = i);
-              _showError("${outlet.name}: Select From Date for ${s.skuName}.");
-              return false;
-            }
-            if (s.toDate == null) {
-              setState(() => _activeOutletIndex = i);
-              _showError("${outlet.name}: Select To Date for ${s.skuName}.");
-              return false;
-            }
-            if (s.toDate!.isBefore(s.fromDate!)) {
-              setState(() => _activeOutletIndex = i);
-              _showError("${outlet.name}: To Date cannot be before From Date for ${s.skuName}.");
-              return false;
-            }
-            final targetQty = int.tryParse(s.targetController.text.trim()) ?? 0;
-            if (targetQty <= 0) {
-              setState(() => _activeOutletIndex = i);
-              _showError("${outlet.name}: Enter Target Qty (> 0) for ${s.skuName}.");
-              return false;
-            }
-          } else if (s.wasInitiallyActive) {
+          if (s.isSelected || s.wasInitiallyActive) {
             totalChanges++;
           }
         }
         changedGroups.add(g);
-      }
-
-      if (_isMultiOutlet && changedGroups.isEmpty && widget.outlets.any((o) => _hasChangesForOutlet(o.id))) {
-        setState(() => _activeOutletIndex = i);
-        _showError("Please select at least one product for ${outlet.name.toUpperCase()}.");
-        return false;
       }
 
       resultMap[outlet.id] = changedGroups.map((g) => g.clone()).toList();
@@ -2127,8 +2143,7 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                 ),
-                                onPressed: () =>
-                                    _validateAndFinish(openPreviewImmediately: false),
+                                onPressed: _onSaveAndNextPressed,
                                 child: const Text(
                                   "Save & Next",
                                   style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5),
