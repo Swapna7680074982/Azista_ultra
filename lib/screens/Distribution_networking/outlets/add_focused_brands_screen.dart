@@ -1404,6 +1404,16 @@ class _AssignProductsScreenState extends State<_AssignProductsScreen> {
     final outlet = widget.outlets[index];
     final outletGroups = _groupsByOutletId[outlet.id] ?? [];
 
+    final bool hasChanges = widget.isManagerEdit
+        ? outletGroups.any((g) => g.selectedCount > 0)
+        : outletGroups.any((g) => g.hasAnyChanges);
+    if (!hasChanges) {
+      setState(() => _activeOutletIndex = index);
+      _showError(
+          "${outlet.name}: Please tick at least one product and enter Target Qty.");
+      return false;
+    }
+
     for (final g in outletGroups) {
       if (!g.hasAnyChanges) continue;
 
