@@ -77,7 +77,7 @@ class ProfileDrawer extends StatelessWidget {
           // menuItem(context, "Near Me"),
           menuItem(context, "Distribution Network"),
           menuItem(context, "My Geo Requests"),
-          // menuItem(context, "Leave Management"),
+          menuItem(context, "Leave Management"),
 
           Consumer<AppStateProvider>(
             builder: (context, appState, _) {
