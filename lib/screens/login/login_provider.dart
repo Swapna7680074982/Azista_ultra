@@ -94,6 +94,15 @@ class LoginProvider extends ChangeNotifier {
           userInfo["rolecode"] = role;
           await SessionManager.saveUserDetails(name, role, userInfo: userInfo);
 
+          final portalEmpId =
+              (userInfo["employee_id"] ?? basicDetails?["EMPID"] ?? employeeId)
+                  .toString()
+                  .trim();
+          await SessionManager.savePortalCredentials(
+            empId: portalEmpId,
+            password: password.trim(),
+          );
+
           final attStatusObj = (data["attendance_status"] ?? response["attendance_status"]);
           final attendanceStatus = attStatusObj?["today_status"]?.toString();
           await SessionManager.saveAttendanceStatus(attendanceStatus);

@@ -162,6 +162,36 @@ class SessionManager {
   }
 
   static const _productsWithSkusKey = "products_with_skus";
+  static const _portalEmpIdKey = "portal_emp_id";
+  static const _portalPasswordKey = "portal_password";
+
+  static Future<void> savePortalCredentials({
+    required String empId,
+    required String password,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_portalEmpIdKey, empId);
+    await prefs.setString(_portalPasswordKey, password);
+  }
+
+  static Future<String?> getPortalEmpId() async {
+    final prefs = await SharedPreferences.getInstance();
+    final empId = prefs.getString(_portalEmpIdKey);
+    if (empId != null && empId.trim().isNotEmpty) {
+      return empId.trim();
+    }
+    final userInfo = await getUserInfo();
+    final fallback =
+        userInfo?["employee_id"] ?? userInfo?["basicDetails"]?["EMPID"];
+    final value = fallback?.toString().trim();
+    return (value != null && value.isNotEmpty) ? value : null;
+  }
+
+  static Future<String?> getPortalPassword() async {
+    final prefs = await SharedPreferences.getInstance();
+    final password = prefs.getString(_portalPasswordKey);
+    return (password != null && password.isNotEmpty) ? password : null;
+  }
 
   static Future<void> saveProductsWithSkus(List products) async {
     final prefs = await SharedPreferences.getInstance();
