@@ -65,4 +65,9 @@ class AppUrls {
   static const String outletVisitActivityHistory = "$astraBaseUrl/distribution/outlet_visit_activity_history";
   static const String teamOutletVisits = "$astraBaseUrl/distribution/team_outlet_visits";
   static const String teamVisitsHistory = "$astraBaseUrl/distribution/team_visits_history";
+
+  // Sales Portal (Leave Management)
+  static const String salesPortalBaseUrl = "https://stagingservice.utkarshconnect.com/iconnect";
+  static const String astraLeaveOverviewUrl =
+      "$salesPortalBaseUrl/#/astra-ffa-leaveoverview";
 }

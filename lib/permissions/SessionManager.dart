@@ -39,6 +39,14 @@ class SessionManager {
     return data != null ? jsonDecode(data) : null;
   }
 
+  static Future<String?> getPortalEmpId() async {
+    final userInfo = await getUserInfo();
+    final rawEmpId =
+        userInfo?["employee_id"] ?? userInfo?["basicDetails"]?["EMPID"];
+    final value = rawEmpId?.toString().trim();
+    return (value != null && value.isNotEmpty) ? value : null;
+  }
+
   static Future<String> getUserName() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_nameKey) ?? "Unknown User";

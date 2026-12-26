@@ -47,6 +47,8 @@ dependencies:
   url_launcher: ^6.2.5
   intl: ^0.18.1
   shared_preferences: ^2.2.2
+  encrypt: ^5.0.3
+  webview_flutter: ^4.14.1
 
 dev_dependencies:
   flutter_test:

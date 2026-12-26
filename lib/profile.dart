@@ -11,6 +11,7 @@ import 'package:azista_ultra/screens/geo_requests/outlet_geo_requests_screen.dar
 import 'package:azista_ultra/screens/focused_requests/my_focused_requests_screen.dart';
 import 'package:azista_ultra/screens/focused_requests/focused_brand_requests_screen.dart';
 import 'package:azista_ultra/screens/attendance/TeamAttendanceScreen.dart';
+import 'package:azista_ultra/screens/leave_management/sales_portal_screen.dart';
 import 'package:azista_ultra/screens/team_progress/my_team_progress_screen.dart';
 import 'package:azista_ultra/screens/profile_screen.dart';
 import 'package:azista_ultra/screens/Homes/near_me_screen.dart';
@@ -76,6 +77,7 @@ class ProfileDrawer extends StatelessWidget {
           // menuItem(context, "Near Me"),
           menuItem(context, "Distribution Network"),
           menuItem(context, "My Geo Requests"),
+          menuItem(context, "Leave Management"),
 
           Consumer<AppStateProvider>(
             builder: (context, appState, _) {
@@ -232,6 +234,13 @@ class ProfileDrawer extends StatelessWidget {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const MyGeoRequestsScreen()),
+              );
+              break;
+
+            case "Leave Management":
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const SalesPortalScreen()),
               );
               break;
 
