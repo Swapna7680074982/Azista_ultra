@@ -19,7 +19,7 @@ import '../../utilities/date_formatter.dart';
 import '../attendance/TeamAttendanceScreen.dart';
 import '../geo_requests/outlet_geo_requests_screen.dart';
 import '../focused_requests/focused_brand_requests_screen.dart';
-import '../leave_management/sales_portal_screen.dart';
+// import '../leave_management/sales_portal_screen.dart';
 import '../team_progress/my_team_progress_screen.dart';
 import '../../utilities/role_helper.dart';
 
@@ -1024,31 +1024,31 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: Row(
-                children: [
-                  const Spacer(flex: 1),
-                  Expanded(
-                    flex: 2,
-                    child: ActionBox(
-                      Icons.event_available_outlined,
-                      "LEAVE\nMANAGEMENT",
-                      enabled: true,
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const SalesPortalScreen(),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const Spacer(flex: 1),
-                ],
-              ),
-            ),
+            // Padding(
+            //   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            //   child: Row(
+            //     children: [
+            //       const Spacer(flex: 1),
+            //       Expanded(
+            //         flex: 2,
+            //         child: ActionBox(
+            //           Icons.event_available_outlined,
+            //           "LEAVE\nMANAGEMENT",
+            //           enabled: true,
+            //           onTap: () {
+            //             Navigator.push(
+            //               context,
+            //               MaterialPageRoute(
+            //                 builder: (_) => const SalesPortalScreen(),
+            //               ),
+            //             );
+            //           },
+            //         ),
+            //       ),
+            //       const Spacer(flex: 1),
+            //     ],
+            //   ),
+            // ),
             if (appState.userRole == 'AM' || appState.userRole == 'ASM' || appState.userRole == 'RM' || appState.userRole == 'RSM') ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
