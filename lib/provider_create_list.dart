@@ -27,7 +27,7 @@ List<SingleChildWidget> providerCreateList = [
     create: (_) => AttendanceProvider(),
   ),
   ChangeNotifierProvider<DistributionProvider>(
-    create: (_) => DistributionProvider(),
+    create: (_) => DistributionProvider(), 
   ),
   ChangeNotifierProvider<OutletProvider>(
     create: (_) => OutletProvider(),
