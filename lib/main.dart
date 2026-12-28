@@ -5,5 +5,5 @@ import 'package:flutter/material.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NotificationService.instance.init();
-  runApp(const MyApp());
+  runApp(const MyApp()); 
 }
