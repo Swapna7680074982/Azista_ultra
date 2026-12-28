@@ -2172,4 +2172,379 @@ class ApiServices {
       return null;
     }
   }
+
+  // ==================== TOUR PLAN MODULE ====================
+
+  static Future<Map<String, dynamic>> _postTourPlan({
+    required String url,
+    required Map<String, dynamic> payload,
+    required String label,
+  }) async {
+    try {
+      final token = await SessionManager.getToken();
+      if (token == null || token.trim().isEmpty) {
+        return {
+          "status": false,
+          "http_status": 401,
+          "message": "Session expired. Please login again.",
+        };
+      }
+
+      AppLogger.info("TourPlan [$label] POST $url");
+      AppLogger.info("TourPlan [$label] Payload: ${jsonEncode(payload)}");
+
+      final response = await _dio.post(
+        url,
+        data: payload,
+        options: Options(
+          headers: {
+            "Authorization": "Bearer $token",
+            "Content-Type": "application/json",
+          },
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+
+      AppLogger.info("TourPlan [$label] Response (${response.statusCode}): ${response.data}");
+
+      final dynamic raw = response.data;
+      Map<String, dynamic> result;
+      if (raw is Map<String, dynamic>) {
+        result = Map<String, dynamic>.from(raw);
+      } else if (raw is Map) {
+        result = Map<String, dynamic>.from(raw);
+      } else if (raw is String && raw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            result = Map<String, dynamic>.from(decoded);
+          } else {
+            result = {
+              "status": false,
+              "error_code": "ERROR",
+              "message": "Unexpected server response.",
+            };
+          }
+        } catch (_) {
+          result = {
+            "status": false,
+            "error_code": "ERROR",
+            "message": "Unexpected server response.",
+          };
+        }
+      } else {
+        result = {
+          "status": false,
+          "error_code": "ERROR",
+          "message": "Empty response from server.",
+        };
+      }
+
+      result["http_status"] = response.statusCode ?? 200;
+      if (response.statusCode == 401) {
+        result["status"] = false;
+        result["message"] ??= "Session expired. Please login again.";
+      }
+      return result;
+    } on DioException catch (e) {
+      AppLogger.error("TourPlan [$label] DioException", e);
+      final data = e.response?.data;
+      if (data is Map) {
+        final result = Map<String, dynamic>.from(data);
+        result["status"] = result["status"] == true;
+        result["http_status"] = e.response?.statusCode ?? 0;
+        result["message"] ??= "Request failed. Please try again.";
+        return result;
+      }
+      String msg = "Network error. Please check your connection and try again.";
+      if (e.type == DioExceptionType.connectionTimeout ||
+          e.type == DioExceptionType.receiveTimeout ||
+          e.type == DioExceptionType.sendTimeout) {
+        msg = "Request timed out. Please try again.";
+      } else if (e.response?.statusCode != null) {
+        msg = "Server error (${e.response?.statusCode}). Please try again.";
+      }
+      return {
+        "status": false,
+        "error_code": "ERROR",
+        "http_status": e.response?.statusCode ?? 0,
+        "message": msg,
+      };
+    } catch (e) {
+      AppLogger.error("TourPlan [$label] Error", e);
+      return {
+        "status": false,
+        "error_code": "ERROR",
+        "http_status": 0,
+        "message": "Something went wrong. Please try again.",
+      };
+    }
+  }
+
+  // 1.1 Month plan
+  static Future<Map<String, dynamic>> getTourPlanMonth({
+    String? month,
+    int? userId,
+  }) {
+    final payload = <String, dynamic>{"view": "month"};
+    if (month != null && month.trim().isNotEmpty) {
+      payload["month"] = month.trim();
+    }
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanData,
+      payload: payload,
+      label: "month",
+    );
+  }
+
+  // 1.2 One day
+  static Future<Map<String, dynamic>> getTourPlanDay({
+    required String date,
+    int? userId,
+  }) {
+    final payload = <String, dynamic>{
+      "view": "day",
+      "date": date,
+    };
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanData,
+      payload: payload,
+      label: "day",
+    );
+  }
+
+  // 1.3 Beat list
+  static Future<Map<String, dynamic>> getTourPlanBeats({int? userId}) {
+    final payload = <String, dynamic>{"view": "beats"};
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanData,
+      payload: payload,
+      label: "beats",
+    );
+  }
+
+  // 1.4 Outlet list
+  static Future<Map<String, dynamic>> getTourPlanOutlets({
+    required int beatId,
+    String? date,
+    String? month,
+    int? userId,
+  }) {
+    final payload = <String, dynamic>{
+      "view": "outlets",
+      "beat_id": beatId,
+    };
+    if (date != null && date.trim().isNotEmpty) {
+      payload["date"] = date.trim();
+    } else if (month != null && month.trim().isNotEmpty) {
+      payload["month"] = month.trim();
+    }
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanData,
+      payload: payload,
+      label: "outlets:$beatId",
+    );
+  }
+
+  // 1.5 Today's plan
+  static Future<Map<String, dynamic>> getTourPlanToday() {
+    return _postTourPlan(
+      url: AppUrls.tourPlanData,
+      payload: const {"view": "today"},
+      label: "today",
+    );
+  }
+
+  // 1.6 Team plans
+  static Future<Map<String, dynamic>> getTourPlanTeam({
+    required String month,
+    String status = "",
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanData,
+      payload: {
+        "view": "team",
+        "month": month,
+        "status": status,
+      },
+      label: "team",
+    );
+  }
+
+  // 2.1 Save day(s)
+  static Future<Map<String, dynamic>> saveTourPlanDays({
+    required List<String> dates,
+    required String workType,
+    List<int>? beatIds,
+    List<int>? outletIds,
+    String mode = "all",
+    String? remarks,
+    int? userId,
+  }) {
+    final payload = <String, dynamic>{
+      "action": "save",
+      "dates": dates,
+      "work_type": workType,
+    };
+    if (workType == "field") {
+      payload["beat_ids"] = beatIds ?? [];
+      payload["outlet_ids"] = outletIds ?? [];
+      payload["mode"] = mode;
+    }
+    if (remarks != null && remarks.trim().isNotEmpty) {
+      payload["remarks"] = remarks.trim();
+    }
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanSave,
+      payload: payload,
+      label: "save",
+    );
+  }
+
+  // 2.2 Remove day
+  static Future<Map<String, dynamic>> removeTourPlanDay({
+    required String date,
+    int? userId,
+  }) {
+    final payload = <String, dynamic>{
+      "action": "remove",
+      "date": date,
+    };
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanSave,
+      payload: payload,
+      label: "remove",
+    );
+  }
+
+  // 2.3 Copy month
+  static Future<Map<String, dynamic>> copyTourPlanMonth({
+    required String month,
+    String? fromMonth,
+    int? userId,
+  }) {
+    final payload = <String, dynamic>{
+      "action": "copy",
+      "month": month,
+    };
+    if (fromMonth != null && fromMonth.trim().isNotEmpty) {
+      payload["from_month"] = fromMonth.trim();
+    }
+    if (userId != null) {
+      payload["user_id"] = userId;
+    }
+    return _postTourPlan(
+      url: AppUrls.tourPlanSave,
+      payload: payload,
+      label: "copy",
+    );
+  }
+
+  // 3.1 Submit
+  static Future<Map<String, dynamic>> submitTourPlan({
+    required String month,
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanAction,
+      payload: {
+        "action": "submit",
+        "month": month,
+      },
+      label: "submit",
+    );
+  }
+
+  // 3.2 Approve
+  static Future<Map<String, dynamic>> approveTourPlan({
+    required int planId,
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanAction,
+      payload: {
+        "action": "approve",
+        "plan_id": planId,
+      },
+      label: "approve",
+    );
+  }
+
+  // 3.3 Reject
+  static Future<Map<String, dynamic>> rejectTourPlan({
+    required int planId,
+    required String remarks,
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanAction,
+      payload: {
+        "action": "reject",
+        "plan_id": planId,
+        "remarks": remarks.trim(),
+      },
+      label: "reject",
+    );
+  }
+
+  // 3.4 Request edit
+  static Future<Map<String, dynamic>> requestEditTourPlan({
+    required String month,
+    required String reason,
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanAction,
+      payload: {
+        "action": "request_edit",
+        "month": month,
+        "reason": reason.trim(),
+      },
+      label: "request_edit",
+    );
+  }
+
+  // 3.5 Accept edit
+  static Future<Map<String, dynamic>> acceptEditTourPlan({
+    required int planId,
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanAction,
+      payload: {
+        "action": "accept_edit",
+        "plan_id": planId,
+      },
+      label: "accept_edit",
+    );
+  }
+
+  // 3.6 Decline edit
+  static Future<Map<String, dynamic>> declineEditTourPlan({
+    required int planId,
+    required String remarks,
+  }) {
+    return _postTourPlan(
+      url: AppUrls.tourPlanAction,
+      payload: {
+        "action": "decline_edit",
+        "plan_id": planId,
+        "remarks": remarks.trim(),
+      },
+      label: "decline_edit",
+    );
+  }
 }

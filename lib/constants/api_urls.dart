@@ -52,4 +52,9 @@ class AppUrls {
   static const String outletPobHistory = "$baseUrl/distribution/outlet_pob_history";
   static const String outletVisitActivityHistory = "$baseUrl/distribution/outlet_visit_activity_history";
   static const String outletVisitsHistory = "$baseUrl/distribution/outlet_visits_history";
+
+  // Tour Plan Module
+  static const String tourPlanData = "$baseUrl/tourplan/data";
+  static const String tourPlanSave = "$baseUrl/tourplan/save";
+  static const String tourPlanAction = "$baseUrl/tourplan/action";
 }

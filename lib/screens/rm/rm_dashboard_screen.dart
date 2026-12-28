@@ -9,6 +9,7 @@ import '../Distribution_networking/distribution_network_screen.dart';
 import '../../utilities/date_formatter.dart';
 import '../attendance/TeamAttendanceScreen.dart';
 import '../distribution_list/TeamPosHistoryScreen.dart';
+import '../tour_plan/tour_plan_screen.dart';
 
 class RmDashboardScreen extends StatefulWidget {
   const RmDashboardScreen({super.key});
@@ -176,6 +177,17 @@ class _RmDashboardScreenState extends State<RmDashboardScreen> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 40),
               children: [
+                _buildMenuItem(
+                  iconPath: Icons.event_note_outlined,
+                  label: "Tour Plan Approvals",
+                  enabled: true,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const TourPlanScreen()),
+                    );
+                  },
+                ),
                 _buildMenuItem(
                   iconPath: Icons.people_outline,
                   label: "Team Attendance",

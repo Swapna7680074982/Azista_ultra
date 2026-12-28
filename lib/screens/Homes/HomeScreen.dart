@@ -17,6 +17,9 @@ import '../../utilities/date_formatter.dart';
 import '../../permissions/SessionManager.dart';
 import '../attendance/TeamAttendanceScreen.dart';
 import '../distribution_list/VisitsScreen.dart';
+import '../tour_plan/tour_plan_helpers.dart';
+import '../tour_plan/tour_plan_provider.dart';
+import '../tour_plan/tour_plan_screen.dart';
 import '../../services/offline_sync_service.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -66,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       homeProvider.fetchDailyCallSummary(appState.selectedDistributorId),
       homeProvider.fetchMonthlyCallSummary(appState.selectedDistributorId),
       homeProvider.fetchDashboardCounts(distributorId: appState.selectedDistributorId),
+      if (appState.userRole != 'RM') context.read<TourPlanProvider>().fetchTodayPlan(),
     ]);
   }
 
@@ -104,6 +108,10 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
       final role = await SessionManager.getUserRole();
       if (!mounted) return;
       appState.setUserRole(role);
+
+      if (appState.userRole != 'RM') {
+        context.read<TourPlanProvider>().fetchTodayPlan();
+      }
 
       _tabProvider = Provider.of<MainTabProvider>(context, listen: false);
       _tabProvider?.addListener(_onTabChanged);
@@ -452,6 +460,12 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
             _buildSyncCard(),
 
             const SizedBox(height: 20),
+
+            // Today's Tour Plan Card (SO / AM)
+            if (appState.userRole != 'RM') ...[
+              _buildTodayTourPlanCard(),
+              const SizedBox(height: 20),
+            ],
 
             Container(
               margin: const EdgeInsets.symmetric(horizontal: 12),
@@ -862,7 +876,19 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
                               }
                             },
                           )
-                        : const SizedBox.shrink(),
+                        : ActionBox(
+                            Icons.calendar_month_rounded,
+                            "TOUR\nPLAN",
+                            enabled: true,
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const TourPlanScreen(),
+                                ),
+                              );
+                            },
+                          ),
                   ),
                 ],
               ),
@@ -1017,6 +1043,98 @@ class _HomeScreenState extends State<HomeScreen> with SingleTickerProviderStateM
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildTodayTourPlanCard() {
+    return Consumer<TourPlanProvider>(
+      builder: (context, provider, _) {
+        final today = provider.todayPlan;
+        final isField = (today?.workType ?? 'field') == 'field';
+
+        return InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => TourPlanScreen(
+                  initialTabIndex: (today != null && today.hasPlan) ? 1 : 0,
+                ),
+              ),
+            );
+          },
+          child: Container(
+            margin: const EdgeInsets.symmetric(horizontal: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: AppColors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: Colors.grey.shade200),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.black.withValues(alpha: 0.05),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppColors.button.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.calendar_month_rounded,
+                    color: AppColors.button,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "TODAY'S TOUR PLAN",
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.black,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        provider.isTodayLoading && today == null
+                            ? "Loading..."
+                            : today == null || !today.hasPlan
+                                ? "No plan scheduled"
+                                : isField
+                                    ? "${today.beatName ?? 'Field Work'} • ${today.visited}/${today.total}"
+                                    : TourPlanHelpers.workTypeLabel(today.workType ?? 'field'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                ),
+                if (today != null && today.hasPlan) ...[
+                  const SizedBox(width: 6),
+                  TourPlanHelpers.statusBadge(today.planStatus, compact: true),
+                ],
+                const SizedBox(width: 4),
+                const Icon(Icons.chevron_right_rounded, color: Colors.grey),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

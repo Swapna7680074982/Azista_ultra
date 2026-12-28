@@ -10,6 +10,8 @@ import 'package:azista_ultra/screens/Homes/near_me_screen.dart';
 import 'package:azista_ultra/screens/Homes/support.dart';
 import 'package:azista_ultra/screens/login/login_screen.dart';
 import 'package:azista_ultra/screens/distribution_list/VisitsScreen.dart';
+import 'package:azista_ultra/screens/tour_plan/tour_plan_provider.dart';
+import 'package:azista_ultra/screens/tour_plan/tour_plan_screen.dart';
 import 'package:azista_ultra/services/api_services.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +61,7 @@ class ProfileDrawer extends StatelessWidget {
           sectionTitle("GENERAL"),
 
           menuItem(context, "Dashboard"),
+          menuItem(context, "Tour Plan"),
           menuItem(context, "Visits History"),
           menuItem(context, "Near Me"),
           menuItem(context, "Distribution Network"),
@@ -161,6 +164,13 @@ class ProfileDrawer extends StatelessWidget {
               navProvider.setTab(0);
               break;
 
+            case "Tour Plan":
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const TourPlanScreen()),
+              );
+              break;
+
             case "Visits History":
               Navigator.push(
                 context,
@@ -221,6 +231,7 @@ class ProfileDrawer extends StatelessWidget {
               onPressed: () async {
                 final appState = Provider.of<AppStateProvider>(dialogContext, listen: false);
                 final homeProvider = Provider.of<HomeProvider>(dialogContext, listen: false);
+                final tourPlanProvider = Provider.of<TourPlanProvider>(dialogContext, listen: false);
                 final navigator = Navigator.of(dialogContext, rootNavigator: true);
 
                 navigator.pop();
@@ -230,6 +241,7 @@ class ProfileDrawer extends StatelessWidget {
                 // Clear active in-memory providers to prevent leakage
                 appState.reset();
                 homeProvider.reset();
+                tourPlanProvider.reset();
 
                 navigator.pushAndRemoveUntil(
                   MaterialPageRoute(builder: (_) => LoginScreen()),

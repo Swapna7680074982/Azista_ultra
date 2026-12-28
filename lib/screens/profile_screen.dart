@@ -4,6 +4,7 @@ import '../../constants/app_colors.dart';
 import '../../permissions/SessionManager.dart';
 import '../../permissions/AppStateProvider.dart';
 import 'Homes/HomeProvider.dart';
+import 'tour_plan/tour_plan_provider.dart';
 import '../../services/api_services.dart';
 import 'login/login_screen.dart';
 import 'Homes/change_password.dart';
@@ -256,6 +257,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       // Pre-capture providers and navigator before async operations
       final appState = Provider.of<AppStateProvider>(context, listen: false);
       final homeProvider = Provider.of<HomeProvider>(context, listen: false);
+      final tourPlanProvider = Provider.of<TourPlanProvider>(context, listen: false);
       final navigator = Navigator.of(context);
 
       // Call server-side logout first (same as SO)
@@ -266,6 +268,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       // Reset providers to prevent state leakage to next session
       appState.reset();
       homeProvider.reset();
+      tourPlanProvider.reset();
 
       navigator.pushAndRemoveUntil(
         MaterialPageRoute(builder: (context) =>  LoginScreen()),

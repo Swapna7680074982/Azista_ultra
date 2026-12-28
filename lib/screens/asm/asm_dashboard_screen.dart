@@ -9,6 +9,7 @@ import '../../utilities/date_formatter.dart';
 import '../Homes/HomeProvider.dart';
 import '../attendance/TeamAttendanceScreen.dart';
 import '../distribution_list/TeamPosHistoryScreen.dart';
+import '../tour_plan/tour_plan_screen.dart';
 
 class AmDashboardScreen extends StatefulWidget {
   const AmDashboardScreen({super.key});
@@ -178,6 +179,17 @@ class _AmDashboardScreenState extends State<AmDashboardScreen> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 40),
               children: [
+                _buildMenuItem(
+                  iconPath: Icons.calendar_month_outlined,
+                  label: "Tour Plan",
+                  enabled: true,
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const TourPlanScreen()),
+                    );
+                  },
+                ),
                 _buildMenuItem(
                   iconPath: Icons.people_outline,
                   label: "Team Attendance",
