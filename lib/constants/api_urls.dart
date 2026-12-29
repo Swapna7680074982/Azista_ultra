@@ -68,6 +68,7 @@ class AppUrls {
 
   // Sales Portal (Leave Management)
   static const String salesPortalBaseUrl = "https://stagingservice.utkarshconnect.com/iconnect";
+  //static const String salesPortalBaseUrl = "http://192.168.214.33:5000";
   static const String astraLeaveOverviewUrl =
       "$salesPortalBaseUrl/#/astra-ffa-leaveoverview";
 }

@@ -4,9 +4,12 @@ import 'package:azista_ultra/permissions/SessionManager.dart';
 import 'package:azista_ultra/utilities/common_widgets.dart';
 import 'package:azista_ultra/utilities/leave_portal_crypto.dart';
 import 'package:azista_ultra/utilities/wavy_app_bar.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+// ignore: depend_on_referenced_packages
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 class SalesPortalScreen extends StatefulWidget {
   const SalesPortalScreen({super.key});
@@ -45,15 +48,25 @@ class _SalesPortalScreenState extends State<SalesPortalScreen> {
       return;
     }
 
+    final encryptedEmpId = LeavePortalCrypto.encryptEmpId(empId);
     final targetUrl = LeavePortalCrypto.buildLeaveOverviewUrl(
       baseUrl: AppUrls.astraLeaveOverviewUrl,
       empId: empId,
     );
     _targetUrl = targetUrl;
 
+    debugPrint('Leave Management Emp ID: $empId');
+    debugPrint('Leave Management Encrypted accessRef: $encryptedEmpId');
+    debugPrint('Leave Management Full URL: $targetUrl');
+
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.white)
+      ..setOnConsoleMessage((JavaScriptConsoleMessage message) {
+        debugPrint(
+          'Leave Management Console [${message.level.name}]: ${message.message}',
+        );
+      })
       ..setNavigationDelegate(
         NavigationDelegate(
           onProgress: (int progress) {
@@ -63,12 +76,17 @@ class _SalesPortalScreenState extends State<SalesPortalScreen> {
             });
           },
           onPageStarted: (String url) {
+            debugPrint('Leave Management onPageStarted: $url');
             if (!mounted) return;
             setState(() {
               _errorMessage = null;
             });
           },
           onPageFinished: (String url) {
+            debugPrint('Leave Management onPageFinished: $url');
+            if (kDebugMode) {
+              _injectDebugNetworkLogger();
+            }
             if (!mounted) return;
             _landingUrl ??= url;
             setState(() {
@@ -76,7 +94,22 @@ class _SalesPortalScreenState extends State<SalesPortalScreen> {
               _progress = 100;
             });
           },
+          onHttpError: (HttpResponseError error) {
+            debugPrint(
+              'Leave Management HttpError: '
+              'status=${error.response?.statusCode} '
+              'url=${error.request?.uri}',
+            );
+          },
           onWebResourceError: (WebResourceError error) {
+            debugPrint(
+              'Leave Management WebResourceError: '
+              'mainFrame=${error.isForMainFrame} '
+              'code=${error.errorCode} '
+              'type=${error.errorType} '
+              'url=${error.url} '
+              'desc=${error.description}',
+            );
             if (error.isForMainFrame != true) return;
             if (!mounted) return;
             setState(() {
@@ -100,6 +133,22 @@ class _SalesPortalScreenState extends State<SalesPortalScreen> {
         ),
       );
 
+    final platformController = controller.platform;
+    if (platformController is AndroidWebViewController) {
+      await platformController.setMixedContentMode(
+        MixedContentMode.compatibilityMode,
+      );
+      await platformController.setMediaPlaybackRequiresUserGesture(false);
+      await AndroidWebViewCookieManager(
+        const PlatformWebViewCookieManagerCreationParams(),
+      ).setAcceptThirdPartyCookies(platformController, true);
+      if (kDebugMode) {
+        await AndroidWebViewController.enableDebugging(true);
+      }
+    }
+
+    if (!mounted) return;
+
     setState(() {
       _controller = controller;
       _isInitializing = false;
@@ -120,7 +169,79 @@ class _SalesPortalScreenState extends State<SalesPortalScreen> {
       _landingUrl = null;
     });
 
+    debugPrint('Leave Management Loading URL: $targetUrl');
     await controller.loadRequest(Uri.parse(targetUrl));
+  }
+
+  Future<void> _injectDebugNetworkLogger() async {
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      await controller.runJavaScript(r'''
+(function() {
+  if (window.__astraNetLoggerInstalled) return;
+  window.__astraNetLoggerInstalled = true;
+
+  function formatBody(body) {
+    if (body == null) return '';
+    if (typeof body === 'string') return body.slice(0, 1000);
+    if (typeof FormData !== 'undefined' && body instanceof FormData) {
+      var obj = {};
+      body.forEach(function(v, k) {
+        obj[k] = (typeof File !== 'undefined' && v instanceof File) ? ('[File:' + v.name + ']') : v;
+      });
+      return JSON.stringify(obj).slice(0, 1000);
+    }
+    if (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams) {
+      return body.toString().slice(0, 1000);
+    }
+    try { return JSON.stringify(body).slice(0, 1000); } catch (e) { return String(body).slice(0, 1000); }
+  }
+
+  var origOpen = XMLHttpRequest.prototype.open;
+  var origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function(method, url) {
+    this.__astraMethod = method;
+    this.__astraUrl = url;
+    return origOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function(body) {
+    var xhr = this;
+    var reqBody = formatBody(body);
+    xhr.addEventListener('loadend', function() {
+      if (xhr.status === 0 || xhr.status >= 400) {
+        console.error('[XHR FAIL] ' + xhr.__astraMethod + ' ' + xhr.__astraUrl + ' status=' + xhr.status + ' payload=' + reqBody + ' body=' + (xhr.responseText || '').slice(0, 500));
+      } else {
+        console.log('[XHR OK] ' + xhr.__astraMethod + ' ' + xhr.__astraUrl + ' status=' + xhr.status + ' payload=' + reqBody);
+      }
+    });
+    return origSend.apply(this, arguments);
+  };
+
+  if (window.fetch) {
+    var origFetch = window.fetch;
+    window.fetch = function(input, init) {
+      var method = (init && init.method) || 'GET';
+      var url = (typeof input === 'string') ? input : (input && input.url) || '';
+      var reqBody = formatBody(init && init.body);
+      return origFetch.apply(this, arguments).then(function(res) {
+        if (!res.ok) {
+          res.clone().text().then(function(txt) {
+            console.error('[FETCH FAIL] ' + method + ' ' + url + ' status=' + res.status + ' payload=' + reqBody + ' body=' + (txt || '').slice(0, 500));
+          }).catch(function() {});
+        } else {
+          console.log('[FETCH OK] ' + method + ' ' + url + ' status=' + res.status + ' payload=' + reqBody);
+        }
+        return res;
+      }).catch(function(err) {
+        console.error('[FETCH ERR] ' + method + ' ' + url + ' payload=' + reqBody + ' err=' + err);
+        throw err;
+      });
+    };
+  }
+})();
+''');
+    } catch (_) {}
   }
 
   Future<void> _handleSystemBack() async {

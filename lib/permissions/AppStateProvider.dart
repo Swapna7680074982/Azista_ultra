@@ -47,6 +47,7 @@ class AppStateProvider extends ChangeNotifier {
   bool get isHODOrAdmin => userRole == 'HOD' || userRole == 'ADMIN';
   bool get isRM => userRole == 'RSM' || userRole == 'RM';
   bool get isAM => userRole == 'ASM' || userRole == 'AM';
+  bool get canShowLeaveManagement => isManager || !isOnline;
 
   void setDistributor(String? distributor, {int? id}) {
     selectedDistributor = distributor;
