@@ -1024,32 +1024,35 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            if (appState.canShowLeaveManagement)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                child: Row(
-                  children: [
-                    const Spacer(flex: 1),
-                    Expanded(
-                      flex: 2,
-                      child: ActionBox(
-                        Icons.event_available_outlined,
-                        "LEAVE\nMANAGEMENT",
-                        enabled: true,
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const SalesPortalScreen(),
-                            ),
-                          );
-                        },
-                      ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Row(
+                children: [
+                  const Spacer(flex: 1),
+                  Expanded(
+                    flex: 2,
+                    child: ActionBox(
+                      Icons.event_available_outlined,
+                      "LEAVE\nMANAGEMENT",
+                      enabled: appState.canShowLeaveManagement,
+                      onTap: () {
+                        if (!appState.canShowLeaveManagement) {
+                          AccessValidator.showLeaveManagementBlockedDialog(context);
+                          return;
+                        }
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const SalesPortalScreen(),
+                          ),
+                        );
+                      },
                     ),
-                    const Spacer(flex: 1),
-                  ],
-                ),
+                  ),
+                  const Spacer(flex: 1),
+                ],
               ),
+            ),
             if (appState.userRole == 'AM' || appState.userRole == 'ASM' || appState.userRole == 'RM' || appState.userRole == 'RSM') ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),

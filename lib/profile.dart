@@ -79,10 +79,11 @@ class ProfileDrawer extends StatelessWidget {
           menuItem(context, "My Geo Requests"),
           Consumer<AppStateProvider>(
             builder: (context, appState, _) {
-              if (appState.canShowLeaveManagement) {
-                return menuItem(context, "Leave Management");
-              }
-              return const SizedBox.shrink();
+              return menuItem(
+                context,
+                "Leave Management",
+                enabled: appState.canShowLeaveManagement,
+              );
             },
           ),
 
@@ -164,7 +165,7 @@ class ProfileDrawer extends StatelessWidget {
     );
   }
 
-  Widget menuItem(BuildContext context, String title) {
+  Widget menuItem(BuildContext context, String title, {bool enabled = true}) {
     final bool isSelected = title == selectedMenu;
 
     return Container(
@@ -174,7 +175,9 @@ class ProfileDrawer extends StatelessWidget {
         title: Text(
           title,
           style: TextStyle(
-            color: isSelected ? Colors.white : Colors.black87,
+            color: !enabled
+                ? Colors.grey
+                : (isSelected ? Colors.white : Colors.black87),
             fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
             fontSize: 14,
           ),
@@ -189,6 +192,12 @@ class ProfileDrawer extends StatelessWidget {
             context,
             listen: false,
           );
+
+          if (title == "Leave Management" && !appState.canShowLeaveManagement) {
+            Navigator.pop(context);
+            AccessValidator.showLeaveManagementBlockedDialog(context);
+            return;
+          }
 
           bool allowed = true;
 
