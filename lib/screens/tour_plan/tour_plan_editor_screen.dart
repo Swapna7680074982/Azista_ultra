@@ -44,10 +44,13 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
   String? _selectedArea;
   String? _selectedHq;
 
-  final Set<int> _selectedBeatIds = {};
-  final Set<int> _selectedOutletIds = {};
-  final Set<int> _visitedLockedOutletIds = {};
-  final Map<int, TourPlanBeatOutlet> _mergedOutlets = {};
+  final List<int> _selectedBeatIds = [];
+  int? _activeBeatTabId;
+  bool _showBeatPicker = true;
+  final Map<int, Map<int, TourPlanBeatOutlet>> _outletsByBeat = {};
+  final Map<int, Set<int>> _selectedOutletIdsByBeat = {};
+  final Map<int, Set<int>> _visitedLockedIdsByBeat = {};
+  final Map<int, String> _searchByBeat = {};
   String _outletSearch = '';
 
   @override
@@ -68,12 +71,17 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
 
     if (existing != null) {
       if (existing.beatId != null) {
-        _selectedBeatIds.add(existing.beatId!);
-      }
-      for (final o in existing.outlets) {
-        _selectedOutletIds.add(o.outletId);
-        if (o.isVisited) {
-          _visitedLockedOutletIds.add(o.outletId);
+        final beatId = existing.beatId!;
+        _selectedBeatIds.add(beatId);
+        _activeBeatTabId = beatId;
+        _showBeatPicker = false;
+        final selectedSet = _selectedOutletIdsByBeat.putIfAbsent(beatId, () => <int>{});
+        final lockedSet = _visitedLockedIdsByBeat.putIfAbsent(beatId, () => <int>{});
+        for (final o in existing.outlets) {
+          selectedSet.add(o.outletId);
+          if (o.isVisited) {
+            lockedSet.add(o.outletId);
+          }
         }
       }
     }
@@ -85,7 +93,7 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
       await provider.fetchBeats(userId: widget.userId, force: true);
       if (!mounted) return;
       if (_selectedBeatIds.isNotEmpty && _workType == 'field') {
-        await _loadOutletsForSelectedBeats();
+        await _loadOutletsForSelectedBeats(preserveSelection: true);
       }
     });
   }
@@ -100,7 +108,53 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
   String? get _singleDateForOutlets =>
       _selectedDates.length == 1 ? _selectedDates.first : null;
 
-  Future<void> _loadOutletsForBeat(int beatId) async {
+  int? get _effectiveActiveBeatId {
+    if (_selectedBeatIds.isEmpty) return null;
+    if (_activeBeatTabId != null && _selectedBeatIds.contains(_activeBeatTabId)) {
+      return _activeBeatTabId;
+    }
+    return _selectedBeatIds.first;
+  }
+
+  TourPlanBeat? _beatById(TourPlanProvider provider, int beatId) {
+    for (final b in provider.beats) {
+      if (b.beatId == beatId) return b;
+    }
+    return null;
+  }
+
+  String _beatLabel(TourPlanProvider provider, int beatId) {
+    final beat = _beatById(provider, beatId);
+    if (beat != null) return beat.beatName;
+    if (widget.existingDay?.beatId == beatId && widget.existingDay?.beatName != null) {
+      return widget.existingDay!.beatName!;
+    }
+    return 'Beat #$beatId';
+  }
+
+  Set<int> _selectedIdsForBeat(int beatId) =>
+      _selectedOutletIdsByBeat[beatId] ?? const <int>{};
+
+  Set<int> _visitedIdsForBeat(int beatId) =>
+      _visitedLockedIdsByBeat[beatId] ?? const <int>{};
+
+  bool _isBeatLocked(int beatId) => _visitedIdsForBeat(beatId).isNotEmpty;
+
+  Set<int> get _allSelectedOutletIds {
+    final all = <int>{};
+    for (final beatId in _selectedBeatIds) {
+      all.addAll(_selectedIdsForBeat(beatId));
+    }
+    return all;
+  }
+
+  List<int> get _beatIdsWithSelections =>
+      _selectedBeatIds.where((id) => _selectedIdsForBeat(id).isNotEmpty).toList();
+
+  Future<void> _loadOutletsForBeat(
+    int beatId, {
+    bool preserveSelection = false,
+  }) async {
     final provider = context.read<TourPlanProvider>();
     final outlets = await provider.fetchOutletsForBeat(
       beatId: beatId,
@@ -109,54 +163,114 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
       userId: widget.userId,
       force: true,
     );
-    if (!mounted) return;
+    if (!mounted || !_selectedBeatIds.contains(beatId)) return;
 
     setState(() {
+      final previousSelected = Set<int>.from(_selectedIdsForBeat(beatId));
+      final outletMap = <int, TourPlanBeatOutlet>{};
+      final nextSelected = <int>{};
+      final nextLocked = <int>{};
+
       for (final o in outlets) {
-        _mergedOutlets[o.outletId] = o;
-        if (o.inDay || o.visited) {
-          _selectedOutletIds.add(o.outletId);
+        outletMap[o.outletId] = o;
+        final keepPrevious = preserveSelection &&
+            previousSelected.contains(o.outletId) &&
+            (o.canPlan || o.inDay || o.visited);
+        if (keepPrevious || o.inDay || o.visited) {
+          nextSelected.add(o.outletId);
         }
         if (o.visited) {
-          _visitedLockedOutletIds.add(o.outletId);
+          nextLocked.add(o.outletId);
         }
       }
+
+      _outletsByBeat[beatId] = outletMap;
+      _selectedOutletIdsByBeat[beatId] = nextSelected;
+      _visitedLockedIdsByBeat[beatId] = nextLocked;
     });
   }
 
-  Future<void> _loadOutletsForSelectedBeats() async {
-    await Future.wait(_selectedBeatIds.toList().map(_loadOutletsForBeat));
-  }
-
-  void _rebuildMergedOutletsFromCache() {
-    final provider = context.read<TourPlanProvider>();
-    final nextMap = <int, TourPlanBeatOutlet>{};
-    for (final beatId in _selectedBeatIds) {
-      for (final o in provider.outletsByBeat[beatId] ?? const <TourPlanBeatOutlet>[]) {
-        nextMap[o.outletId] = o;
-      }
-    }
-    _mergedOutlets
-      ..clear()
-      ..addAll(nextMap);
-    _selectedOutletIds.removeWhere(
-      (id) => !_mergedOutlets.containsKey(id) && !_visitedLockedOutletIds.contains(id),
+  Future<void> _loadOutletsForSelectedBeats({bool preserveSelection = false}) async {
+    await Future.wait(
+      _selectedBeatIds
+          .toList()
+          .map((id) => _loadOutletsForBeat(id, preserveSelection: preserveSelection)),
     );
   }
 
-  Future<void> _toggleBeat(TourPlanBeat beat) async {
-    final selected = _selectedBeatIds.contains(beat.beatId);
+  void _setActiveBeatTab(int beatId) {
+    if (!_selectedBeatIds.contains(beatId)) return;
+    final current = _effectiveActiveBeatId;
+    if (current != null) {
+      _searchByBeat[current] = _outletSearch;
+    }
+    final nextSearch = _searchByBeat[beatId] ?? '';
+    _outletSearchController.value = TextEditingValue(
+      text: nextSearch,
+      selection: TextSelection.collapsed(offset: nextSearch.length),
+    );
     setState(() {
-      if (selected) {
-        _selectedBeatIds.remove(beat.beatId);
-        _rebuildMergedOutletsFromCache();
-      } else {
-        _selectedBeatIds.add(beat.beatId);
+      _activeBeatTabId = beatId;
+      _outletSearch = nextSearch;
+    });
+  }
+
+  Future<void> _toggleBeat(TourPlanBeat beat) async {
+    final beatId = beat.beatId;
+    final isSelected = _selectedBeatIds.contains(beatId);
+
+    if (isSelected) {
+      _removeBeat(beatId);
+      return;
+    }
+
+    final current = _effectiveActiveBeatId;
+    if (current != null) {
+      _searchByBeat[current] = _outletSearch;
+    }
+    _outletSearchController.clear();
+    setState(() {
+      _selectedBeatIds.add(beatId);
+      _activeBeatTabId = beatId;
+      _outletSearch = '';
+      _searchByBeat[beatId] = '';
+    });
+    await _loadOutletsForBeat(beatId);
+  }
+
+  void _removeBeat(int beatId) {
+    if (_isBeatLocked(beatId)) {
+      TourPlanHelpers.showMessage(
+        context,
+        'Cannot remove route because visited outlets exist for this day.',
+        isError: true,
+      );
+      return;
+    }
+
+    setState(() {
+      _selectedBeatIds.remove(beatId);
+      _outletsByBeat.remove(beatId);
+      _selectedOutletIdsByBeat.remove(beatId);
+      _visitedLockedIdsByBeat.remove(beatId);
+      _searchByBeat.remove(beatId);
+
+      if (_selectedBeatIds.isEmpty) {
+        _activeBeatTabId = null;
+        _showBeatPicker = true;
+        _outletSearch = '';
+        _outletSearchController.clear();
+      } else if (_activeBeatTabId == beatId) {
+        final nextId = _selectedBeatIds.first;
+        _activeBeatTabId = nextId;
+        final nextSearch = _searchByBeat[nextId] ?? '';
+        _outletSearch = nextSearch;
+        _outletSearchController.value = TextEditingValue(
+          text: nextSearch,
+          selection: TextSelection.collapsed(offset: nextSearch.length),
+        );
       }
     });
-    if (!selected) {
-      await _loadOutletsForBeat(beat.beatId);
-    }
   }
 
   Future<void> _openMultiDatePicker() async {
@@ -320,7 +434,7 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                       if (_workType == 'field' &&
                           _selectedBeatIds.isNotEmpty &&
                           prevSingle != _singleDateForOutlets) {
-                        _loadOutletsForSelectedBeats();
+                        _loadOutletsForSelectedBeats(preserveSelection: true);
                       }
                     },
                     style: ElevatedButton.styleFrom(
@@ -343,9 +457,10 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
     );
   }
 
-  List<TourPlanBeatOutlet> get _filteredOutlets {
+  List<TourPlanBeatOutlet> _filteredOutletsForBeat(int beatId) {
     final q = _outletSearch.trim().toLowerCase();
-    final list = _mergedOutlets.values.toList()
+    final map = _outletsByBeat[beatId] ?? const <int, TourPlanBeatOutlet>{};
+    final list = map.values.toList()
       ..sort((a, b) {
         if (a.visited != b.visited) return a.visited ? -1 : 1;
         if (a.inDay != b.inDay) return a.inDay ? -1 : 1;
@@ -359,15 +474,29 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
     }).toList();
   }
 
+  List<TourPlanBeatOutlet> _selectedOutletsForBeat(int beatId) {
+    final map = _outletsByBeat[beatId] ?? const <int, TourPlanBeatOutlet>{};
+    final selected = _selectedIdsForBeat(beatId);
+    final list = selected
+        .map((id) => map[id])
+        .whereType<TourPlanBeatOutlet>()
+        .toList()
+      ..sort((a, b) => a.outletName.toLowerCase().compareTo(b.outletName.toLowerCase()));
+    return list;
+  }
+
   int get _effectiveLimit => _mode == 'all'
       ? widget.maxOutletsPerDay
       : widget.maxOutletsPerDay * (_selectedDates.isEmpty ? 1 : _selectedDates.length);
 
-  void _toggleOutlet(TourPlanBeatOutlet outlet) {
+  void _toggleOutlet(int beatId, TourPlanBeatOutlet outlet) {
     if (outlet.visited) return;
-    final selected = _selectedOutletIds.contains(outlet.outletId);
+    final beatSelected = _selectedOutletIdsByBeat.putIfAbsent(beatId, () => <int>{});
+    final selected = beatSelected.contains(outlet.outletId);
     if (!selected && !outlet.canPlan && !outlet.inDay) return;
-    if (!selected && _selectedOutletIds.length >= _effectiveLimit) {
+
+    final alreadySelectedGlobally = _allSelectedOutletIds.contains(outlet.outletId);
+    if (!selected && !alreadySelectedGlobally && _allSelectedOutletIds.length >= _effectiveLimit) {
       TourPlanHelpers.showMessage(
         context,
         'Max $_effectiveLimit outlets allowed.',
@@ -375,30 +504,445 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
       );
       return;
     }
+
     setState(() {
       if (selected) {
-        _selectedOutletIds.remove(outlet.outletId);
+        beatSelected.remove(outlet.outletId);
       } else {
-        _selectedOutletIds.add(outlet.outletId);
+        beatSelected.add(outlet.outletId);
       }
     });
   }
 
-  void _selectAllEligible() {
+  void _selectAllEligibleForActiveBeat() {
+    final activeBeatId = _effectiveActiveBeatId;
+    if (activeBeatId == null) return;
+    final beatSelected = _selectedOutletIdsByBeat.putIfAbsent(activeBeatId, () => <int>{});
+    final allSelected = _allSelectedOutletIds;
     setState(() {
-      for (final o in _filteredOutlets) {
-        if (_selectedOutletIds.length >= _effectiveLimit) break;
-        if (o.canPlan || o.inDay || o.visited) {
-          _selectedOutletIds.add(o.outletId);
-        }
+      for (final o in _filteredOutletsForBeat(activeBeatId)) {
+        if (!o.canPlan && !o.inDay && !o.visited) continue;
+        final isNewGlobal = !allSelected.contains(o.outletId);
+        if (isNewGlobal && allSelected.length >= _effectiveLimit) break;
+        beatSelected.add(o.outletId);
+        allSelected.add(o.outletId);
       }
     });
   }
 
-  void _clearUnvisited() {
+  void _clearUnvisitedForActiveBeat() {
+    final activeBeatId = _effectiveActiveBeatId;
+    if (activeBeatId == null) return;
+    final beatSelected = _selectedOutletIdsByBeat[activeBeatId];
+    if (beatSelected == null) return;
+    final locked = _visitedIdsForBeat(activeBeatId);
     setState(() {
-      _selectedOutletIds.removeWhere((id) => !_visitedLockedOutletIds.contains(id));
+      beatSelected.removeWhere((id) => !locked.contains(id));
     });
+  }
+
+  Future<bool> _showSavePreviewSheet() async {
+    final provider = context.read<TourPlanProvider>();
+    final previewBeatIds = _beatIdsWithSelections;
+    final emptyBeatIds =
+        _selectedBeatIds.where((id) => _selectedIdsForBeat(id).isEmpty).toList();
+    int activePreviewBeatId =
+        previewBeatIds.isNotEmpty ? previewBeatIds.first : 0;
+    final remarks = _remarksController.text.trim();
+    final wtColor = TourPlanHelpers.workTypeColor(_workType);
+    final totalUniqueOutlets = _allSelectedOutletIds.length;
+
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final activeBeat =
+              previewBeatIds.isNotEmpty ? _beatById(provider, activePreviewBeatId) : null;
+          final activeBeatName =
+              previewBeatIds.isNotEmpty ? _beatLabel(provider, activePreviewBeatId) : '';
+          final activeBeatMeta = [
+            if (activeBeat != null && activeBeat.region.isNotEmpty) activeBeat.region,
+            if (activeBeat != null && activeBeat.area.isNotEmpty) activeBeat.area,
+            if (activeBeat != null && activeBeat.hq.isNotEmpty) activeBeat.hq,
+          ].join(' • ');
+          final activeOutlets = previewBeatIds.isNotEmpty
+              ? _selectedOutletsForBeat(activePreviewBeatId)
+              : const <TourPlanBeatOutlet>[];
+
+          return DraggableScrollableSheet(
+            initialChildSize: _workType == 'field' ? 0.72 : 0.45,
+            minChildSize: 0.35,
+            maxChildSize: 0.92,
+            expand: false,
+            builder: (ctx, scrollController) => Container(
+              decoration: const BoxDecoration(
+                color: AppColors.background,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: Column(
+                children: [
+                  Container(
+                    width: double.infinity,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+                    child: Column(
+                      children: [
+                        Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.grey.shade300,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: AppColors.button.withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.preview_rounded,
+                                color: AppColors.button,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Plan Preview',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.black,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Review each route tab before saving',
+                                    style: TextStyle(fontSize: 11.5, color: Colors.grey),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded),
+                              onPressed: () => Navigator.pop(ctx, false),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      controller: scrollController,
+                      padding: const EdgeInsets.fromLTRB(14, 12, 14, 16),
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(13),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  _miniChip(
+                                    TourPlanHelpers.workTypeLabel(_workType),
+                                    wtColor,
+                                    TourPlanHelpers.workTypeIcon(_workType),
+                                  ),
+                                  _miniChip(
+                                    '${_selectedDates.length} day${_selectedDates.length == 1 ? '' : 's'}',
+                                    const Color(0xFF1565C0),
+                                    Icons.calendar_today_rounded,
+                                  ),
+                                  if (_workType == 'field')
+                                    _miniChip(
+                                      '${previewBeatIds.length} route${previewBeatIds.length == 1 ? '' : 's'} • $totalUniqueOutlets outlet${totalUniqueOutlets == 1 ? '' : 's'}',
+                                      AppColors.green,
+                                      Icons.storefront_rounded,
+                                    ),
+                                  if (_selectedDates.length > 1 && _workType == 'field')
+                                    _miniChip(
+                                      _mode == 'all' ? 'Same/day' : 'Split',
+                                      Colors.deepPurple,
+                                      Icons.alt_route_rounded,
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: _selectedDates
+                                    .map(
+                                      (d) => Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.button.withValues(alpha: 0.08),
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          TourPlanHelpers.formatShortDate(d),
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppColors.button,
+                                          ),
+                                        ),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                              if (remarks.isNotEmpty) ...[
+                                const Divider(height: 20),
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.notes_rounded, size: 16, color: Colors.grey.shade600),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        remarks,
+                                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade800),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (_workType == 'field' && emptyBeatIds.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.shade50,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: Colors.amber.shade300),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(Icons.info_outline_rounded, size: 16, color: Colors.orange.shade800),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Skipped (0 outlets): ${emptyBeatIds.map((id) => _beatLabel(provider, id)).join(', ')}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.orange.shade900,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (_workType == 'field' && previewBeatIds.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          _buildBeatTabStrip(
+                            provider: provider,
+                            beatIds: previewBeatIds,
+                            activeBeatId: activePreviewBeatId,
+                            countLabelBuilder: (id) => '${_selectedOutletsForBeat(id).length}',
+                            onTabSelected: (id) => setSheetState(() => activePreviewBeatId = id),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                            decoration: BoxDecoration(
+                              color: AppColors.button.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: AppColors.button.withValues(alpha: 0.2)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.route_rounded, size: 16, color: AppColors.button),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        activeBeatName,
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.black,
+                                        ),
+                                      ),
+                                      if (activeBeatMeta.isNotEmpty)
+                                        Text(
+                                          activeBeatMeta,
+                                          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  '${activeOutlets.length} outlet${activeOutlets.length == 1 ? '' : 's'}',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.bold,
+                                    color: AppColors.button,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          ...activeOutlets.asMap().entries.map((entry) {
+                            final idx = entry.key + 1;
+                            final o = entry.value;
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 7),
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: Colors.grey.shade200),
+                              ),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Container(
+                                    width: 24,
+                                    height: 24,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.button.withValues(alpha: 0.1),
+                                      shape: BoxShape.circle,
+                                    ),
+                                    child: Center(
+                                      child: Text(
+                                        '$idx',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.button,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          o.outletName,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppColors.black,
+                                          ),
+                                        ),
+                                        if (o.category != null) ...[
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            o.category!,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: AppColors.button,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                        if (o.address != null) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            o.address!,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      ],
+                    ),
+                  ),
+                  SafeArea(
+                    top: false,
+                    child: Container(
+                      color: Colors.white,
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.grey.shade800,
+                                side: BorderSide(color: Colors.grey.shade300),
+                                padding: const EdgeInsets.symmetric(vertical: 13),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              child: const Text('Edit', style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 2,
+                            child: ElevatedButton.icon(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              icon: const Icon(Icons.check_rounded, size: 18),
+                              label: const Text(
+                                'CONFIRM & SAVE',
+                                style: TextStyle(fontWeight: FontWeight.bold),
+                              ),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.green,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 13),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    return confirmed == true;
   }
 
   Future<void> _save() async {
@@ -406,16 +950,19 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
       TourPlanHelpers.showMessage(context, 'Select at least one date.', isError: true);
       return;
     }
+    final allSelected = _allSelectedOutletIds;
+    final beatIdsToSave = _beatIdsWithSelections;
+
     if (_workType == 'field') {
       if (_selectedBeatIds.isEmpty) {
-        TourPlanHelpers.showMessage(context, 'Select at least one beat.', isError: true);
+        TourPlanHelpers.showMessage(context, 'Select at least one route / beat.', isError: true);
         return;
       }
-      if (_selectedOutletIds.isEmpty) {
+      if (allSelected.isEmpty || beatIdsToSave.isEmpty) {
         TourPlanHelpers.showMessage(context, 'Select at least one outlet.', isError: true);
         return;
       }
-      if (_mode == 'all' && _selectedOutletIds.length > widget.maxOutletsPerDay) {
+      if (_mode == 'all' && allSelected.length > widget.maxOutletsPerDay) {
         TourPlanHelpers.showMessage(
           context,
           'Max ${widget.maxOutletsPerDay} outlets per day.',
@@ -425,11 +972,16 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
       }
     }
 
+    final confirmed = await _showSavePreviewSheet();
+    if (!confirmed || !mounted) return;
+
+    final outletIdsToSave = _workType == 'field' ? allSelected.toList() : null;
+
     final res = await context.read<TourPlanProvider>().saveDays(
           dates: _selectedDates,
           workType: _workType,
-          beatIds: _workType == 'field' ? _selectedBeatIds.toList() : null,
-          outletIds: _workType == 'field' ? _selectedOutletIds.toList() : null,
+          beatIds: _workType == 'field' ? beatIdsToSave : null,
+          outletIds: outletIdsToSave,
           mode: _selectedDates.length > 1 ? _mode : 'all',
           remarks: _remarksController.text.trim(),
           userId: widget.userId,
@@ -580,7 +1132,15 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                         ),
                       ),
                       deleteIcon: const Icon(Icons.close_rounded, size: 14, color: AppColors.button),
-                      onDeleted: () => setState(() => _selectedDates.remove(d)),
+                      onDeleted: () {
+                        final prevSingle = _singleDateForOutlets;
+                        setState(() => _selectedDates.remove(d));
+                        if (_workType == 'field' &&
+                            _selectedBeatIds.isNotEmpty &&
+                            prevSingle != _singleDateForOutlets) {
+                          _loadOutletsForSelectedBeats(preserveSelection: true);
+                        }
+                      },
                       visualDensity: VisualDensity.compact,
                       backgroundColor: AppColors.button.withValues(alpha: 0.09),
                       side: BorderSide(color: AppColors.button.withValues(alpha: 0.2)),
@@ -708,10 +1268,27 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
       hq: _selectedHq,
     );
     final showFilters = regions.length > 1 || areas.length > 1 || hqs.length > 1;
+    final hasSelection = _selectedBeatIds.isNotEmpty;
+    final showPicker = !hasSelection || _showBeatPicker;
 
     return _card(
       icon: Icons.route_rounded,
-      title: 'Beats (${_selectedBeatIds.length} selected)',
+      title: 'Routes / Beats (${_selectedBeatIds.length} selected)',
+      trailing: hasSelection
+          ? TextButton(
+              onPressed: () => setState(() => _showBeatPicker = !_showBeatPicker),
+              style: TextButton.styleFrom(
+                foregroundColor: AppColors.button,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: Text(
+                _showBeatPicker ? 'Done' : 'Add / Edit',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              ),
+            )
+          : null,
       child: provider.isBeatsLoading
           ? const Center(child: Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator()))
           : provider.beatsError != null
@@ -724,69 +1301,188 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                     ),
                   ],
                 )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (showFilters) ...[
-                      Row(
-                        children: [
-                          if (regions.length > 1)
-                            Expanded(
-                              child: _dropdown('Region', _selectedRegion, regions, (v) {
-                                setState(() {
-                                  _selectedRegion = v;
-                                  _selectedArea = null;
-                                  _selectedHq = null;
-                                });
-                              }),
-                            ),
-                          if (regions.length > 1 && areas.length > 1) const SizedBox(width: 8),
-                          if (areas.length > 1)
-                            Expanded(
-                              child: _dropdown('Area', _selectedArea, areas, (v) {
-                                setState(() {
-                                  _selectedArea = v;
-                                  _selectedHq = null;
-                                });
-                              }),
-                            ),
+              : !showPicker
+                  ? Wrap(
+                      spacing: 7,
+                      runSpacing: 7,
+                      children: _selectedBeatIds.map((beatId) {
+                        final locked = _isBeatLocked(beatId);
+                        final selectedCount = _selectedIdsForBeat(beatId).length;
+                        final totalCount = _outletsByBeat[beatId]?.length ??
+                            (_beatById(provider, beatId)?.outletCount ?? 0);
+                        return InputChip(
+                          label: Text('${_beatLabel(provider, beatId)} ($selectedCount/$totalCount)'),
+                          selected: _effectiveActiveBeatId == beatId,
+                          selectedColor: AppColors.button,
+                          backgroundColor: AppColors.button.withValues(alpha: 0.08),
+                          checkmarkColor: Colors.white,
+                          deleteIconColor: _effectiveActiveBeatId == beatId
+                              ? Colors.white
+                              : Colors.grey.shade700,
+                          onDeleted: locked ? null : () => _removeBeat(beatId),
+                          onPressed: () => _setActiveBeatTab(beatId),
+                          side: BorderSide(
+                            color: _effectiveActiveBeatId == beatId
+                                ? AppColors.button
+                                : AppColors.button.withValues(alpha: 0.25),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          labelStyle: TextStyle(
+                            fontSize: 12,
+                            color: _effectiveActiveBeatId == beatId
+                                ? Colors.white
+                                : AppColors.button,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        );
+                      }).toList(),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (showFilters) ...[
+                          Row(
+                            children: [
+                              if (regions.length > 1)
+                                Expanded(
+                                  child: _dropdown('Region', _selectedRegion, regions, (v) {
+                                    setState(() {
+                                      _selectedRegion = v;
+                                      _selectedArea = null;
+                                      _selectedHq = null;
+                                    });
+                                  }),
+                                ),
+                              if (regions.length > 1 && areas.length > 1) const SizedBox(width: 8),
+                              if (areas.length > 1)
+                                Expanded(
+                                  child: _dropdown('Area', _selectedArea, areas, (v) {
+                                    setState(() {
+                                      _selectedArea = v;
+                                      _selectedHq = null;
+                                    });
+                                  }),
+                                ),
+                            ],
+                          ),
+                          if (hqs.length > 1) ...[
+                            const SizedBox(height: 8),
+                            _dropdown('HQ', _selectedHq, hqs, (v) => setState(() => _selectedHq = v)),
+                          ],
+                          const SizedBox(height: 10),
                         ],
-                      ),
-                      if (hqs.length > 1) ...[
-                        const SizedBox(height: 8),
-                        _dropdown('HQ', _selectedHq, hqs, (v) => setState(() => _selectedHq = v)),
+                        if (beats.isEmpty)
+                          Text('No beats found.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600))
+                        else
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 7,
+                            children: beats.map((b) {
+                              final selected = _selectedBeatIds.contains(b.beatId);
+                              return FilterChip(
+                                label: Text('${b.beatName} • ${b.outletCount}'),
+                                selected: selected,
+                                selectedColor: AppColors.button,
+                                checkmarkColor: Colors.white,
+                                backgroundColor: Colors.grey.shade100,
+                                side: BorderSide(
+                                  color: selected ? AppColors.button : Colors.grey.shade200,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                labelStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: selected ? Colors.white : AppColors.black,
+                                  fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                                ),
+                                onSelected: (_) => _toggleBeat(b),
+                              );
+                            }).toList(),
+                          ),
                       ],
-                      const SizedBox(height: 10),
-                    ],
-                    if (beats.isEmpty)
-                      Text('No beats found.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600))
-                    else
-                      Wrap(
-                        spacing: 7,
-                        runSpacing: 7,
-                        children: beats.map((b) {
-                          final selected = _selectedBeatIds.contains(b.beatId);
-                          return FilterChip(
-                            label: Text('${b.beatName} • ${b.outletCount}'),
-                            selected: selected,
-                            selectedColor: AppColors.button,
-                            checkmarkColor: Colors.white,
-                            backgroundColor: Colors.grey.shade100,
-                            side: BorderSide(
-                              color: selected ? AppColors.button : Colors.grey.shade200,
+                    ),
+    );
+  }
+
+  Widget _buildBeatTabStrip({
+    required TourPlanProvider provider,
+    required List<int> beatIds,
+    required int activeBeatId,
+    required String Function(int beatId) countLabelBuilder,
+    required ValueChanged<int> onTabSelected,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: beatIds.map((beatId) {
+            final isActive = beatId == activeBeatId;
+            return Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(9),
+                onTap: () => onTabSelected(beatId),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isActive ? AppColors.button : Colors.white,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: isActive ? AppColors.button : Colors.grey.shade300,
+                    ),
+                    boxShadow: isActive
+                        ? [
+                            BoxShadow(
+                              color: AppColors.button.withValues(alpha: 0.25),
+                              blurRadius: 6,
+                              offset: const Offset(0, 2),
                             ),
-                            visualDensity: VisualDensity.compact,
-                            labelStyle: TextStyle(
-                              fontSize: 12,
-                              color: selected ? Colors.white : AppColors.black,
-                              fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                            ),
-                            onSelected: (_) => _toggleBeat(b),
-                          );
-                        }).toList(),
+                          ]
+                        : null,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _beatLabel(provider, beatId),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: isActive ? Colors.white : AppColors.black,
+                        ),
                       ),
-                  ],
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isActive
+                              ? Colors.white.withValues(alpha: 0.22)
+                              : AppColors.button.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          countLabelBuilder(beatId),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.bold,
+                            color: isActive ? Colors.white : AppColors.button,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+              ),
+            );
+          }).toList(),
+        ),
+      ),
     );
   }
 
@@ -823,19 +1519,24 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
   }
 
   Widget _buildOutletsCard(TourPlanProvider provider) {
-    final outlets = _filteredOutlets;
-    final isLoading = provider.loadingBeatIds.isNotEmpty;
+    final activeBeatId = _effectiveActiveBeatId;
+    final outlets = activeBeatId != null
+        ? _filteredOutletsForBeat(activeBeatId)
+        : const <TourPlanBeatOutlet>[];
+    final isLoading =
+        activeBeatId != null && provider.loadingBeatIds.contains(activeBeatId);
+    final totalSelected = _allSelectedOutletIds.length;
     final maxCap = _mode == 'all' ? widget.maxOutletsPerDay : _effectiveLimit;
 
     return _card(
       icon: Icons.storefront_rounded,
-      title: 'Outlets (${_selectedOutletIds.length}/$maxCap)',
-      trailing: _selectedBeatIds.isNotEmpty
+      title: 'Outlets ($totalSelected/$maxCap)',
+      trailing: activeBeatId != null
           ? Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextButton(
-                  onPressed: _selectAllEligible,
+                  onPressed: _selectAllEligibleForActiveBeat,
                   style: TextButton.styleFrom(
                     foregroundColor: AppColors.green,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -845,7 +1546,7 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                   child: const Text('Select All', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
                 ),
                 TextButton(
-                  onPressed: _clearUnvisited,
+                  onPressed: _clearUnvisitedForActiveBeat,
                   style: TextButton.styleFrom(
                     foregroundColor: Colors.red.shade700,
                     padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -857,7 +1558,7 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
               ],
             )
           : null,
-      child: _selectedBeatIds.isEmpty
+      child: activeBeatId == null
           ? Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(vertical: 20),
@@ -870,25 +1571,42 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                   Icon(Icons.store_mall_directory_outlined, size: 28, color: Colors.grey.shade400),
                   const SizedBox(height: 6),
                   Text(
-                    'Select a beat above to view outlets',
+                    'Select one or more routes / beats above to view outlets',
                     style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                   ),
                 ],
               ),
             )
           : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _buildBeatTabStrip(
+                  provider: provider,
+                  beatIds: _selectedBeatIds,
+                  activeBeatId: activeBeatId,
+                  countLabelBuilder: (id) {
+                    final sel = _selectedIdsForBeat(id).length;
+                    final tot = _outletsByBeat[id]?.length ??
+                        (_beatById(provider, id)?.outletCount ?? 0);
+                    return '$sel/$tot';
+                  },
+                  onTabSelected: _setActiveBeatTab,
+                ),
+                const SizedBox(height: 10),
                 TextField(
                   controller: _outletSearchController,
                   decoration: InputDecoration(
-                    hintText: 'Search name, category, or address...',
+                    hintText: 'Search in ${_beatLabel(provider, activeBeatId)}...',
                     prefixIcon: const Icon(Icons.search_rounded, size: 19),
                     suffixIcon: _outletSearch.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear_rounded, size: 17),
                             onPressed: () {
                               _outletSearchController.clear();
-                              setState(() => _outletSearch = '');
+                              setState(() {
+                                _outletSearch = '';
+                                _searchByBeat[activeBeatId] = '';
+                              });
                             },
                           )
                         : null,
@@ -905,7 +1623,10 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                       borderSide: BorderSide(color: Colors.grey.shade200),
                     ),
                   ),
-                  onChanged: (v) => setState(() => _outletSearch = v),
+                  onChanged: (v) => setState(() {
+                    _outletSearch = v;
+                    _searchByBeat[activeBeatId] = v;
+                  }),
                 ),
                 const SizedBox(height: 10),
                 if (isLoading)
@@ -916,15 +1637,22 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                 else if (outlets.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Text('No outlets found.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                    child: Center(
+                      child: Text(
+                        'No outlets found for ${_beatLabel(provider, activeBeatId)}.',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                      ),
+                    ),
                   )
                 else
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 400),
                     child: ListView.builder(
+                      key: ValueKey('outlets_tab_$activeBeatId'),
                       shrinkWrap: true,
                       itemCount: outlets.length,
-                      itemBuilder: (context, index) => _buildOutletItem(outlets[index]),
+                      itemBuilder: (context, index) =>
+                          _buildOutletItem(activeBeatId, outlets[index]),
                     ),
                   ),
               ],
@@ -932,15 +1660,15 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
     );
   }
 
-  Widget _buildOutletItem(TourPlanBeatOutlet o) {
-    final checked = _selectedOutletIds.contains(o.outletId);
+  Widget _buildOutletItem(int beatId, TourPlanBeatOutlet o) {
+    final checked = _selectedIdsForBeat(beatId).contains(o.outletId);
     final locked = o.visited;
     final limitHit = !o.canPlan && !o.inDay && !o.visited;
     final disabled = locked || limitHit;
 
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: disabled ? null : () => _toggleOutlet(o),
+      onTap: disabled ? null : () => _toggleOutlet(beatId, o),
       child: Container(
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.fromLTRB(6, 10, 10, 10),
@@ -964,7 +1692,7 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
           children: [
             Checkbox(
               value: checked,
-              onChanged: disabled ? null : (_) => _toggleOutlet(o),
+              onChanged: disabled ? null : (_) => _toggleOutlet(beatId, o),
               activeColor: locked ? AppColors.green : AppColors.button,
               visualDensity: VisualDensity.compact,
               materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1069,7 +1797,8 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
 
   Widget _buildSaveFooter(bool isSubmitting) {
     final daysCount = _selectedDates.length;
-    final outletsCount = _selectedOutletIds.length;
+    final outletsCount = _allSelectedOutletIds.length;
+    final routesCount = _beatIdsWithSelections.length;
 
     return SafeArea(
       top: false,
@@ -1101,7 +1830,7 @@ class _TourPlanEditorScreenState extends State<TourPlanEditorScreen> {
                     ),
                   ),
                   Text(
-                    '$daysCount day${daysCount == 1 ? '' : 's'} selected',
+                    '$daysCount day${daysCount == 1 ? '' : 's'} • $routesCount route${routesCount == 1 ? '' : 's'}',
                     style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
                   ),
                 ],

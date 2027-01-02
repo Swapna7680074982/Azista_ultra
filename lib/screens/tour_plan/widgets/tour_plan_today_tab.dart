@@ -170,6 +170,48 @@ class _TourPlanTodayTabState extends State<TourPlanTodayTab> {
               TourPlanHelpers.statusBadge(today.planStatus, compact: true),
             ],
           ),
+          Builder(
+            builder: (_) {
+              final line = TourPlanHelpers.formatReviewedLine(
+                status: today.planStatus,
+                reviewedBy: today.reviewedBy,
+                reviewerRole: today.reviewerRole,
+                reviewedAt: today.reviewedAt ?? today.approvedAt,
+              );
+              if (line == null) return const SizedBox.shrink();
+              final lower = today.planStatus.toLowerCase();
+              final color = lower == 'approved'
+                  ? AppColors.green
+                  : lower == 'rejected'
+                      ? Colors.red.shade700
+                      : Colors.blueGrey.shade700;
+              return Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      lower == 'approved'
+                          ? Icons.verified_user_rounded
+                          : Icons.person_outline_rounded,
+                      size: 14,
+                      color: color,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        line,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: color,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           if (isField) ...[
             const SizedBox(height: 14),
             Row(

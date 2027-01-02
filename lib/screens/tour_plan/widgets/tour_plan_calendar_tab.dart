@@ -126,14 +126,19 @@ class _TourPlanCalendarTabState extends State<TourPlanCalendarTab> {
   Future<void> _handleSubmit() async {
     final provider = context.read<TourPlanProvider>();
     final month = provider.selectedMonth;
-    final confirm = await TourPlanHelpers.showConfirmDialog(
+    final data = provider.monthData;
+
+    final confirm = await showModalBottomSheet<bool>(
       context: context,
-      title: 'Submit Plan',
-      message: 'Submit ${TourPlanHelpers.formatMonthLabel(month)} for approval?',
-      confirmText: 'Submit',
-      confirmColor: AppColors.green,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => _SubmitPlanPreviewSheet(
+        month: month,
+        summary: data?.summary ?? const TourPlanSummary(),
+        days: data?.days ?? const [],
+      ),
     );
-    if (!confirm || !mounted) return;
+    if (confirm != true || !mounted) return;
 
     final res = await provider.submitPlan(month);
     if (!mounted) return;
@@ -332,6 +337,34 @@ class _TourPlanCalendarTabState extends State<TourPlanCalendarTab> {
                             : 'Opens on the ${data.planning.openDay}th',
                         color: Colors.orange.shade800,
                         icon: Icons.schedule_rounded,
+                      ),
+                    if (plan != null)
+                      Builder(
+                        builder: (_) {
+                          final line = TourPlanHelpers.formatReviewedLine(
+                            status: status,
+                            reviewedBy: plan.reviewedBy,
+                            reviewerRole: plan.reviewerRole,
+                            reviewedAt: plan.reviewedAt ?? plan.approvedAt,
+                          );
+                          if (line == null) return const SizedBox.shrink();
+                          final lower = status.toLowerCase();
+                          final color = lower == 'approved'
+                              ? AppColors.green
+                              : lower == 'rejected'
+                                  ? Colors.red.shade700
+                                  : Colors.blueGrey.shade700;
+                          final icon = lower == 'approved'
+                              ? Icons.verified_user_rounded
+                              : lower == 'rejected'
+                                  ? Icons.cancel_outlined
+                                  : Icons.person_outline_rounded;
+                          return _buildInfoBanner(
+                            text: line,
+                            color: color,
+                            icon: icon,
+                          );
+                        },
                       ),
                     if (plan?.remarks != null && status.toLowerCase() == 'rejected')
                       _buildInfoBanner(
@@ -1313,5 +1346,266 @@ class _DayDetailSheetState extends State<_DayDetailSheet> {
     final dt = DateTime.tryParse(raw);
     if (dt == null) return raw;
     return DateFormat('d MMM, h:mm a').format(dt.toLocal());
+  }
+}
+
+class _SubmitPlanPreviewSheet extends StatelessWidget {
+  final String month;
+  final TourPlanSummary summary;
+  final List<TourPlanDaySummary> days;
+
+  const _SubmitPlanPreviewSheet({
+    required this.month,
+    required this.summary,
+    required this.days,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final sortedDays = List<TourPlanDaySummary>.from(days)
+      ..sort((a, b) => a.date.compareTo(b.date));
+
+    return DraggableScrollableSheet(
+      initialChildSize: sortedDays.isEmpty ? 0.36 : 0.62,
+      minChildSize: 0.32,
+      maxChildSize: 0.9,
+      expand: false,
+      builder: (ctx, scrollController) => Container(
+        decoration: const BoxDecoration(
+          color: AppColors.background,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: double.infinity,
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              padding: const EdgeInsets.fromLTRB(16, 10, 8, 12),
+              child: Column(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade300,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.green.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(
+                          Icons.preview_rounded,
+                          color: AppColors.green,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Submit ${TourPlanHelpers.formatMonthLabel(month)}',
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.black,
+                              ),
+                            ),
+                            Text(
+                              'Review planned days before submitting',
+                              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(ctx, false),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+              child: Row(
+                children: [
+                  Expanded(child: _miniStat('Days', '${summary.days}', const Color(0xFF1565C0))),
+                  const SizedBox(width: 8),
+                  Expanded(child: _miniStat('Field Days', '${summary.fieldDays}', AppColors.button)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _miniStat('Outlets', '${summary.outlets}', AppColors.green)),
+                ],
+              ),
+            ),
+            Expanded(
+              child: sortedDays.isEmpty
+                  ? Center(
+                      child: Text(
+                        'No planned days found.',
+                        style: TextStyle(color: Colors.grey.shade600),
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: scrollController,
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+                      itemCount: sortedDays.length,
+                      itemBuilder: (context, index) {
+                        final day = sortedDays[index];
+                        final wtColor = TourPlanHelpers.workTypeColor(day.workType);
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 7),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.grey.shade200),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: wtColor.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Icon(
+                                  TourPlanHelpers.workTypeIcon(day.workType),
+                                  color: wtColor,
+                                  size: 18,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      TourPlanHelpers.formatDayHeader(day.date),
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: AppColors.black,
+                                      ),
+                                    ),
+                                    Text(
+                                      [
+                                        TourPlanHelpers.workTypeLabel(day.workType),
+                                        if (day.beatName != null) day.beatName!,
+                                      ].join(' • '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (day.workType == 'field')
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.button.withValues(alpha: 0.09),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    '${day.outletCount} outlet${day.outletCount == 1 ? '' : 's'}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                      color: AppColors.button,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            SafeArea(
+              top: false,
+              child: Container(
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.grey.shade800,
+                          side: BorderSide(color: Colors.grey.shade300),
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text('Cancel', style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      flex: 2,
+                      child: ElevatedButton.icon(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        icon: const Icon(Icons.send_rounded, size: 17),
+                        label: const Text(
+                          'CONFIRM & SUBMIT',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.green,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 13),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _miniStat(String label, String value, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        children: [
+          Text(
+            value,
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: color),
+          ),
+          Text(
+            label,
+            style: TextStyle(fontSize: 10.5, color: Colors.grey.shade600),
+          ),
+        ],
+      ),
+    );
   }
 }

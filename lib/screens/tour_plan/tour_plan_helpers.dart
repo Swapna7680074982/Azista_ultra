@@ -43,6 +43,44 @@ class TourPlanHelpers {
     return dateStr;
   }
 
+  static String? formatReviewedLine({
+    required String status,
+    String? reviewedBy,
+    String? reviewerRole,
+    String? reviewedAt,
+  }) {
+    final name = reviewedBy?.trim();
+    final role = reviewerRole?.trim();
+    final hasName = name != null && name.isNotEmpty;
+    final hasRole = role != null && role.isNotEmpty;
+    if (!hasName && !hasRole) return null;
+
+    final normalized = status.toLowerCase();
+    final verb = normalized == 'approved'
+        ? 'Approved'
+        : normalized == 'rejected'
+            ? 'Rejected'
+            : 'Reviewed';
+
+    final actor = hasName && hasRole
+        ? '$name ($role)'
+        : hasName
+            ? name
+            : role!;
+
+    String? datePart;
+    if (reviewedAt != null && reviewedAt.trim().isNotEmpty) {
+      final dt = DateTime.tryParse(reviewedAt.trim());
+      if (dt != null) {
+        datePart = DateFormat('d MMM').format(dt.toLocal());
+      } else {
+        datePart = reviewedAt.trim();
+      }
+    }
+
+    return datePart != null ? '$verb by $actor • $datePart' : '$verb by $actor';
+  }
+
   static Color statusColor(String status) {
     switch (status.toLowerCase()) {
       case 'draft':

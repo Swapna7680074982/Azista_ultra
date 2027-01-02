@@ -36,6 +36,35 @@ String? _asNullableString(dynamic value) {
   return s.isEmpty ? null : s;
 }
 
+String? _extractReviewerName(Map<String, dynamic> json) {
+  const keys = [
+    'reviewed_by_name',
+    'approved_by_name',
+    'reviewer_name',
+    'approver_name',
+    'reviewed_by',
+    'approved_by',
+  ];
+  for (final key in keys) {
+    final raw = json[key];
+    if (raw == null) continue;
+    if (raw is Map) {
+      final map = Map<String, dynamic>.from(raw);
+      final name = _asNullableString(map['name']) ??
+          _asNullableString(map['full_name']) ??
+          _asNullableString(map['employee_name']);
+      if (name != null) return name;
+      continue;
+    }
+    if (raw is num) continue;
+    final s = raw.toString().trim();
+    if (s.isEmpty) continue;
+    if (int.tryParse(s) != null) continue;
+    return s;
+  }
+  return null;
+}
+
 List<String> _asStringList(dynamic value) {
   if (value is List) {
     return value.map((e) => e.toString()).toList();
@@ -133,7 +162,7 @@ class TourPlanInfo {
       submittedAt: _asNullableString(json['submitted_at']),
       approvedAt: _asNullableString(json['approved_at']),
       reviewedAt: _asNullableString(json['reviewed_at']),
-      reviewedBy: _asNullableString(json['reviewed_by']),
+      reviewedBy: _extractReviewerName(json),
       reviewerRole: _asNullableString(json['reviewer_role']),
       managers: _asNullableString(json['managers']),
       editRequest: json['edit_request'] != null
@@ -490,6 +519,10 @@ class TourPlanTodayResponse {
   final int total;
   final int visited;
   final List<TourPlanOutletVisit> outlets;
+  final String? reviewedBy;
+  final String? reviewerRole;
+  final String? approvedAt;
+  final String? reviewedAt;
   final String? errorCode;
   final String? message;
 
@@ -505,6 +538,10 @@ class TourPlanTodayResponse {
     this.total = 0,
     this.visited = 0,
     this.outlets = const [],
+    this.reviewedBy,
+    this.reviewerRole,
+    this.approvedAt,
+    this.reviewedAt,
     this.errorCode,
     this.message,
   });
@@ -530,6 +567,10 @@ class TourPlanTodayResponse {
       total: _asInt(json['total']),
       visited: _asInt(json['visited']),
       outlets: outletsList,
+      reviewedBy: _extractReviewerName(json),
+      reviewerRole: _asNullableString(json['reviewer_role']),
+      approvedAt: _asNullableString(json['approved_at']),
+      reviewedAt: _asNullableString(json['reviewed_at']),
       errorCode: _asNullableString(json['error_code']),
       message: _asNullableString(json['message']),
     );
@@ -579,7 +620,9 @@ class TourPlanTeamItem {
   final int outletCount;
   final int visitedCount;
   final String? submittedAt;
+  final String? approvedAt;
   final String? reviewedAt;
+  final String? reviewedBy;
   final String? reviewerRole;
   final TourPlanEditRequest? editRequest;
   final List<String> actions;
@@ -595,7 +638,9 @@ class TourPlanTeamItem {
     this.outletCount = 0,
     this.visitedCount = 0,
     this.submittedAt,
+    this.approvedAt,
     this.reviewedAt,
+    this.reviewedBy,
     this.reviewerRole,
     this.editRequest,
     this.actions = const [],
@@ -613,7 +658,9 @@ class TourPlanTeamItem {
       outletCount: _asInt(json['outlet_count']),
       visitedCount: _asInt(json['visited_count']),
       submittedAt: _asNullableString(json['submitted_at']),
+      approvedAt: _asNullableString(json['approved_at']),
       reviewedAt: _asNullableString(json['reviewed_at']),
+      reviewedBy: _extractReviewerName(json),
       reviewerRole: _asNullableString(json['reviewer_role']),
       editRequest: json['edit_request'] != null
           ? TourPlanEditRequest.fromDynamic(json['edit_request'])

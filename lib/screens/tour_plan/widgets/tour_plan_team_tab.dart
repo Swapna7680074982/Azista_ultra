@@ -355,6 +355,48 @@ class _TourPlanTeamTabState extends State<TourPlanTeamTab> {
                   TourPlanHelpers.statusBadge(item.status, compact: true),
                 ],
               ),
+              Builder(
+                builder: (_) {
+                  final line = TourPlanHelpers.formatReviewedLine(
+                    status: item.status,
+                    reviewedBy: item.reviewedBy,
+                    reviewerRole: item.reviewerRole,
+                    reviewedAt: item.reviewedAt ?? item.approvedAt,
+                  );
+                  if (line == null) return const SizedBox.shrink();
+                  final lower = item.status.toLowerCase();
+                  final color = lower == 'approved'
+                      ? AppColors.green
+                      : lower == 'rejected'
+                          ? Colors.red.shade700
+                          : Colors.blueGrey.shade700;
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(
+                      children: [
+                        Icon(
+                          lower == 'approved'
+                              ? Icons.verified_user_rounded
+                              : Icons.person_outline_rounded,
+                          size: 14,
+                          color: color,
+                        ),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            line,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: color,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
               if (item.editRequest?.reason != null) ...[
                 const SizedBox(height: 10),
                 Container(
